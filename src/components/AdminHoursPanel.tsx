@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, type FormEvent } from 'react';
+import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import { Link } from 'react-router-dom';
 import {
   ArrowUpRight,
@@ -31,10 +31,14 @@ import {
   DLLE_GRACE_MARKS,
   DLLE_TARGET_HOURS,
   MEMBER_SESSION_KEY,
+  ROSTER_BROADCAST_CHANNEL,
+  deleteMemberFromSupabase,
+  fetchRosterFromSupabase,
   formatPts,
   getMemberAictePts,
   getMemberEventHours,
   getMemberTotalHours,
+  getSupabaseAdminSession,
   hoursToAictePoints,
   loadEventColumns,
   loadMemberRoster,
@@ -42,6 +46,8 @@ import {
   saveMemberRoster,
   setMemberEventHours,
   syncRosterToSupabase,
+  upsertEventColumnsToSupabase,
+  upsertMembersToSupabase,
   type ActivityCategory,
   type MemberActivity,
   type MemberProfile,
@@ -120,6 +126,116 @@ export function AdminHoursPanel() {
   const [statusNote, setStatusNote] = useState<string | null>(null);
   const [issuedCred, setIssuedCred] = useState<IssuedCredentialBanner | null>(null);
   const [syncBusy, setSyncBusy] = useState(false);
+  const [sbAdminActive, setSbAdminActive] = useState(false);
+  const [sbAdminEmail, setSbAdminEmail] = useState<string | null>(null);
+  const [autoSyncState, setAutoSyncState] = useState<'idle' | 'syncing' | 'synced' | 'error'>('idle');
+  const [autoSyncError, setAutoSyncError] = useState<string | null>(null);
+  const rosterRef = useRef<MemberProfile[]>(roster);
+  const columnsRef = useRef<SheetEventColumn[]>(columns);
+  const pendingUpsertsRef = useRef<Map<string, MemberProfile>>(new Map());
+  const flushTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    rosterRef.current = roster;
+  }, [roster]);
+
+  useEffect(() => {
+    columnsRef.current = columns;
+  }, [columns]);
+
+  // Keep Admin panel synced if another tab updates the roster (BroadcastChannel never fires in sender tab)
+  useEffect(() => {
+    const syncCrossTab = () => {
+      const freshRoster = loadMemberRoster();
+      const freshCols = loadEventColumns();
+      rosterRef.current = freshRoster;
+      columnsRef.current = freshCols;
+      setRoster(freshRoster);
+      setColumns(freshCols);
+    };
+    window.addEventListener('storage', syncCrossTab);
+    let ch: BroadcastChannel | null = null;
+    try {
+      if (typeof BroadcastChannel !== 'undefined') {
+        ch = new BroadcastChannel(ROSTER_BROADCAST_CHANNEL);
+        ch.onmessage = syncCrossTab;
+      }
+    } catch {
+      ch = null;
+    }
+    return () => {
+      window.removeEventListener('storage', syncCrossTab);
+      ch?.close();
+    };
+  }, []);
+
+  // On mount: detect active Supabase Admin JWT session & pull live DB roster
+  useEffect(() => {
+    if (!isSupabaseConfigured) return;
+    let active = true;
+    (async () => {
+      const session = await getSupabaseAdminSession();
+      if (!active) return;
+      setSbAdminActive(session.hasSession);
+      setSbAdminEmail(session.email);
+      if (!session.hasSession) return;
+
+      const remote = await fetchRosterFromSupabase();
+      if (!active || !remote.ok) {
+        if (!remote.ok && active) {
+          setAutoSyncState('error');
+          setAutoSyncError(remote.error);
+        }
+        return;
+      }
+      if (remote.columns.length > 0) {
+        columnsRef.current = remote.columns;
+        setColumns(remote.columns);
+        saveEventColumns(remote.columns);
+        setActiveColId((cur) => (remote.columns.some((c) => c.id === cur) ? cur : remote.columns[0].id));
+      }
+      if (remote.members.length > 0) {
+        rosterRef.current = remote.members;
+        setRoster(remote.members);
+        saveMemberRoster(remote.members);
+        setAutoSyncState('synced');
+        setStatusNote(`Loaded ${remote.members.length} live member records from Supabase.`);
+      } else {
+        setStatusNote(
+          'Supabase ewt_members is currently empty. Click "Sync all to Supabase" once to push your 153-member roster live.',
+        );
+      }
+    })();
+    return () => {
+      active = false;
+      if (flushTimerRef.current !== null) window.clearTimeout(flushTimerRef.current);
+    };
+  }, []);
+
+  function queueSupabaseMemberUpsert(membersToSync: MemberProfile[]) {
+    if (!sbAdminActive || membersToSync.length === 0) return;
+    for (const m of membersToSync) {
+      pendingUpsertsRef.current.set(memberKey(m), m);
+    }
+    setAutoSyncState('syncing');
+    setAutoSyncError(null);
+    if (flushTimerRef.current !== null) window.clearTimeout(flushTimerRef.current);
+    flushTimerRef.current = window.setTimeout(async () => {
+      const batch = Array.from(pendingUpsertsRef.current.values());
+      pendingUpsertsRef.current.clear();
+      flushTimerRef.current = null;
+      if (batch.length === 0) return;
+      const res = await upsertMembersToSupabase(batch);
+      if (res.ok) {
+        setAutoSyncState('synced');
+        setAutoSyncError(null);
+      } else {
+        setAutoSyncState('error');
+        setAutoSyncError(res.error);
+        setStatusNote(`Supabase auto-sync failed: ${res.error}`);
+      }
+    }, 350);
+  }
 
   // Add member modal/drawer
   const [showAddMember, setShowAddMember] = useState(false);
@@ -186,21 +302,54 @@ export function AdminHoursPanel() {
     [columns, activeColId],
   );
 
-  function commitRoster(next: MemberProfile[], note?: string) {
+  function commitRoster(next: MemberProfile[], note?: string, changedMembers?: MemberProfile[]) {
+    rosterRef.current = next;
     setRoster(next);
-    saveMemberRoster(next);
-    if (note) setStatusNote(note);
+    const saved = saveMemberRoster(next);
+    if (!saved.ok) {
+      setStatusNote(saved.error);
+    } else if (note) {
+      setStatusNote(note);
+    }
+    if (changedMembers && changedMembers.length > 0) {
+      queueSupabaseMemberUpsert(changedMembers);
+    }
   }
 
-  function commitColumns(next: SheetEventColumn[], note?: string) {
+  function commitColumns(next: SheetEventColumn[], note?: string, syncRemote = true) {
+    columnsRef.current = next;
     setColumns(next);
-    saveEventColumns(next);
-    if (note) setStatusNote(note);
+    const saved = saveEventColumns(next);
+    if (!saved.ok) {
+      setStatusNote(saved.error);
+    } else if (note) {
+      setStatusNote(note);
+    }
+    if (syncRemote && sbAdminActive) {
+      setAutoSyncState('syncing');
+      upsertEventColumnsToSupabase(next).then((res) => {
+        if (res.ok) {
+          setAutoSyncState('synced');
+          setAutoSyncError(null);
+        } else {
+          setAutoSyncState('error');
+          setAutoSyncError(res.error);
+          setStatusNote(`Supabase column sync failed: ${res.error}`);
+        }
+      });
+    }
   }
 
   function updateMember(key: string, updater: (m: MemberProfile) => MemberProfile, note?: string) {
-    const next = roster.map((m) => (memberKey(m) === key ? updater(m) : m));
-    commitRoster(next, note);
+    let updatedItem: MemberProfile | null = null;
+    const now = new Date().toISOString();
+    const next = rosterRef.current.map((m) => {
+      if (memberKey(m) !== key) return m;
+      const candidate = updater(m);
+      updatedItem = { ...candidate, updatedAt: now };
+      return updatedItem;
+    });
+    commitRoster(next, note, updatedItem ? [updatedItem] : undefined);
   }
 
   const classOptions = useMemo(() => {
@@ -296,11 +445,15 @@ export function AdminHoursPanel() {
       return;
     }
     const delta = Math.max(0, Math.min(100, Number(bulkValue) || 0));
-    const next = roster.map((m) => {
+    const changed: MemberProfile[] = [];
+    const now = new Date().toISOString();
+    const next = rosterRef.current.map((m) => {
       if (!targets.has(memberKey(m))) return m;
       const cur = getMemberEventHours(m, activeCol.id);
       const targetHrs = modeOp === 'clear' ? 0 : modeOp === 'set' ? delta : cur + delta;
-      return setMemberEventHours(m, activeCol, targetHrs);
+      const updated = { ...setMemberEventHours(m, activeCol, targetHrs), updatedAt: now };
+      changed.push(updated);
+      return updated;
     });
     const label =
       modeOp === 'clear'
@@ -308,7 +461,7 @@ export function AdminHoursPanel() {
         : modeOp === 'set'
           ? `Set ${activeCol.label} = ${delta} hrs (${formatPts(hoursToAictePoints(delta))} pts) for ${targets.size} member(s).`
           : `Added +${delta} hrs (+${formatPts(hoursToAictePoints(delta))} pts) to ${activeCol.label} for ${targets.size} member(s).`;
-    commitRoster(next, label);
+    commitRoster(next, label, changed);
   }
 
   async function handleAddMember(e: FormEvent<HTMLFormElement>) {
@@ -338,8 +491,13 @@ export function AdminHoursPanel() {
       facultySignedOff: false,
       reportSubmitted: false,
       activities: [],
+      updatedAt: new Date().toISOString(),
     };
-    commitRoster([created, ...roster], `Added ${created.name} (@${uname}). Copy their generated password below.`);
+    commitRoster(
+      [created, ...rosterRef.current],
+      `Added ${created.name} (@${uname}). Copy their generated password below.`,
+      [created],
+    );
     setIssuedCred({
       name: created.name,
       username: uname,
@@ -386,8 +544,13 @@ export function AdminHoursPanel() {
 
   function handleDeleteMember(m: MemberProfile) {
     const key = memberKey(m);
-    const next = roster.filter((x) => memberKey(x) !== key);
+    const next = rosterRef.current.filter((x) => memberKey(x) !== key);
     commitRoster(next, `Removed ${m.name} from roster.`);
+    if (sbAdminActive && m.username) {
+      deleteMemberFromSupabase(m.username).then((res) => {
+        if (!res.ok) setStatusNote(`Removed locally, but Supabase delete failed: ${res.error}`);
+      });
+    }
     setCheckedKeys((prev) => prev.filter((k) => k !== key));
     if (selectedUsername === key) {
       setSelectedUsername(next[0] ? memberKey(next[0]) : '');
@@ -460,14 +623,19 @@ export function AdminHoursPanel() {
     for (const row of importPreview.matched) {
       map.set(memberKey(row.member), row.hours);
     }
-    const next = roster.map((m) => {
+    const changed: MemberProfile[] = [];
+    const now = new Date().toISOString();
+    const next = rosterRef.current.map((m) => {
       const hrs = map.get(memberKey(m));
       if (hrs === undefined) return m;
-      return setMemberEventHours(m, targetCol, hrs);
+      const updated = { ...setMemberEventHours(m, targetCol, hrs), updatedAt: now };
+      changed.push(updated);
+      return updated;
     });
     commitRoster(
       next,
       `Updated ${importPreview.matched.length} member(s) in "${targetCol.label}". AICTE points recalculated automatically (4 hrs = 1 pt).`,
+      changed,
     );
     setImportText('');
     setActiveColId(targetCol.id);
@@ -524,12 +692,21 @@ export function AdminHoursPanel() {
 
   async function handleSyncSupabase() {
     setSyncBusy(true);
+    setAutoSyncState('syncing');
     try {
-      const res = await syncRosterToSupabase(roster, columns);
+      const res = await syncRosterToSupabase(rosterRef.current, columnsRef.current);
       if (res.ok) {
-        setStatusNote(`Synced ${res.count} members and ${columns.length} event columns live to Supabase.`);
+        setAutoSyncState('synced');
+        setAutoSyncError(null);
+        setStatusNote(`Synced ${res.count} members and ${columnsRef.current.length} event columns live to Supabase.`);
       } else {
-        setStatusNote(`Sync skipped: ${res.error}`);
+        setAutoSyncState('error');
+        setAutoSyncError(res.error);
+        setStatusNote(
+          !sbAdminActive
+            ? `Sync blocked (${res.error}). Sign out and sign in with your Supabase admin email so live writes are authorized.`
+            : `Sync failed: ${res.error}`,
+        );
       }
     } finally {
       setSyncBusy(false);
@@ -538,8 +715,11 @@ export function AdminHoursPanel() {
 
   function handleResetSeed() {
     setCheckedKeys([]);
-    commitColumns(DEFAULT_EVENT_COLUMNS);
-    commitRoster(DEFAULT_MEMBER_ROSTER, 'Roster reset to the official Google Sheet seed (153 members, 22 events).');
+    commitColumns(DEFAULT_EVENT_COLUMNS, undefined, false);
+    commitRoster(
+      DEFAULT_MEMBER_ROSTER,
+      'Roster reset to the official Google Sheet seed (153 members, 22 events). Click "Sync all to Supabase" to overwrite remote DB.',
+    );
     setActiveColId(DEFAULT_EVENT_COLUMNS[0].id);
     setSelectedUsername(DEFAULT_MEMBER_ROSTER[0]?.username ?? '');
   }
@@ -636,7 +816,7 @@ export function AdminHoursPanel() {
                 className="inline-flex min-h-[40px] items-center gap-1.5 rounded-full bg-coral px-4 font-mono-label text-[12.5px] font-semibold text-espresso hover:bg-coral-hover disabled:opacity-60"
               >
                 <CloudUpload className="h-3.5 w-3.5" aria-hidden="true" />
-                <span>{syncBusy ? 'Syncing…' : 'Sync to Supabase'}</span>
+                <span>{syncBusy ? 'Syncing…' : 'Sync all to Supabase'}</span>
               </button>
             )}
             <button
@@ -648,6 +828,41 @@ export function AdminHoursPanel() {
               <span>Reset sheet</span>
             </button>
           </div>
+        </div>
+
+        {/* Live Sync Status Strip */}
+        <div
+          className={cn(
+            'mt-3 flex flex-wrap items-center justify-between gap-2 rounded-[14px] px-4 py-2 text-[12.5px]',
+            autoSyncState === 'error'
+              ? 'bg-coral/25 text-espresso'
+              : sbAdminActive
+                ? 'bg-sage-chip/20 text-espresso'
+                : 'bg-mustard/25 text-espresso',
+          )}
+        >
+          <span className="inline-flex items-center gap-2 font-medium">
+            <span
+              className={cn(
+                'h-2 w-2 rounded-full',
+                autoSyncState === 'error'
+                  ? 'bg-stamp-ink'
+                  : autoSyncState === 'syncing'
+                    ? 'bg-mustard'
+                    : sbAdminActive
+                      ? 'bg-sage-chip'
+                      : 'bg-coral',
+              )}
+              aria-hidden="true"
+            />
+            {autoSyncState === 'error'
+              ? `Auto-sync error: ${autoSyncError ?? 'Could not save to Supabase.'}`
+              : autoSyncState === 'syncing'
+                ? 'Auto-syncing hours live to Supabase…'
+                : sbAdminActive
+                  ? `Auto-sync live${sbAdminEmail ? ` (${sbAdminEmail})` : ''}: every hour edit saves instantly to Supabase for all members.`
+                  : 'Local browser only: sign out and sign in with your Supabase admin email so hour edits appear on member phones & laptops immediately.'}
+          </span>
         </div>
 
         {/* Status or Issued Credentials Banner */}

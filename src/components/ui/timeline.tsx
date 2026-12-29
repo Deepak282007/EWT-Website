@@ -122,6 +122,7 @@ export default function Timeline({
 }: TimelineProps) {
   const sectionRef = useRef<HTMLElement>(null);
   const wholeSliderRef = useRef<HTMLDivElement>(null);
+  const mobileBarRef = useRef<HTMLSpanElement>(null);
   const reducedMotion = usePrefersReducedMotion();
   const normalizedDuration = Math.max(0.2, duration ?? scrollDuration);
 
@@ -149,8 +150,13 @@ export default function Timeline({
           trigger: section,
           start: 'top top',
           end: slideEnd,
-          scrub: 0.45,
+          scrub: isMobile ? 0.85 : 0.5,
           invalidateOnRefresh: true,
+          onUpdate: (self) => {
+            if (mobileBarRef.current) {
+              mobileBarRef.current.style.transform = `scaleX(${Math.max(0.06, self.progress).toFixed(3)})`;
+            }
+          },
         },
         defaults: { ease: 'none' },
       });
@@ -172,7 +178,7 @@ export default function Timeline({
             trigger: section,
             start: lineStart,
             end: slideEnd,
-            scrub: 0.45,
+            scrub: isMobile ? 0.85 : 0.5,
           },
         },
       );
@@ -206,28 +212,31 @@ export default function Timeline({
         gsap.set(`.ewt-desc-${item.id}`, { opacity: 1 });
       });
 
+      const isMobile = window.innerWidth < 768;
       const titleSplits: Partial<Record<string, SplitTextInstance[]>> = {};
       const descSplits: Partial<Record<string, SplitTextInstance>> = {};
 
-      items.forEach((item) => {
-        const titleEls = Array.from(section.querySelectorAll(`.ewt-title-${item.id}`));
-        const descEl = section.querySelector(`.ewt-desc-${item.id}`);
-        if (titleEls.length > 0) {
-          titleSplits[item.id] = titleEls.map(
-            (el) =>
-              new SplitText(el, {
-                type: 'words, lines',
-                mask: 'lines',
-              }),
-          );
-        }
-        if (descEl) {
-          descSplits[item.id] = new SplitText(descEl, {
-            type: 'words, lines',
-            mask: 'lines',
-          });
-        }
-      });
+      if (!isMobile) {
+        items.forEach((item) => {
+          const titleEls = Array.from(section.querySelectorAll(`.ewt-title-${item.id}`));
+          const descEl = section.querySelector(`.ewt-desc-${item.id}`);
+          if (titleEls.length > 0) {
+            titleSplits[item.id] = titleEls.map(
+              (el) =>
+                new SplitText(el, {
+                  type: 'words, lines',
+                  mask: 'lines',
+                }),
+            );
+          }
+          if (descEl) {
+            descSplits[item.id] = new SplitText(descEl, {
+              type: 'words, lines',
+              mask: 'lines',
+            });
+          }
+        });
+      }
 
       const span = 76;
       const step = items.length > 1 ? span / items.length : 18;
@@ -244,7 +253,7 @@ export default function Timeline({
             trigger: section,
             start: `${startPos}% 35%`,
             end: `${endPos}% 55%`,
-            scrub: 0.35,
+            scrub: isMobile ? 0.75 : 0.35,
           },
         });
 
@@ -262,31 +271,46 @@ export default function Timeline({
             '<',
           );
 
-        if (titleLines.length > 0) {
+        if (isMobile) {
           itemTl.fromTo(
-            titleLines,
-            { yPercent: 110 },
+            [`.ewt-title-${item.id}`, `.ewt-desc-${item.id}`],
+            { y: 18, opacity: 0.25 },
             {
-              yPercent: 0,
-              duration: normalizedDuration * 0.85,
+              y: 0,
+              opacity: 1,
+              duration: normalizedDuration * 0.75,
               stagger: 0.04,
-              ease: 'power2.out',
-            },
-            '<0.08',
-          );
-        }
-        if (descLines.length > 0) {
-          itemTl.fromTo(
-            descLines,
-            { yPercent: 110 },
-            {
-              yPercent: 0,
-              duration: normalizedDuration * 0.85,
-              stagger: 0.03,
               ease: 'power2.out',
             },
             '<0.06',
           );
+        } else {
+          if (titleLines.length > 0) {
+            itemTl.fromTo(
+              titleLines,
+              { yPercent: 110 },
+              {
+                yPercent: 0,
+                duration: normalizedDuration * 0.85,
+                stagger: 0.04,
+                ease: 'power2.out',
+              },
+              '<0.08',
+            );
+          }
+          if (descLines.length > 0) {
+            itemTl.fromTo(
+              descLines,
+              { yPercent: 110 },
+              {
+                yPercent: 0,
+                duration: normalizedDuration * 0.85,
+                stagger: 0.03,
+                ease: 'power2.out',
+              },
+              '<0.06',
+            );
+          }
         }
       });
 
@@ -480,6 +504,26 @@ export default function Timeline({
               </div>
             </div>
           </div>
+        </div>
+
+        {/* Fluid mobile progress hairline anchored inside sticky viewport */}
+        <div
+          aria-hidden="true"
+          className="pointer-events-none absolute inset-x-5 bottom-6 flex items-center gap-3 md:hidden"
+        >
+          <span className="font-mono-label text-[10.5px] uppercase tracking-[0.1em]" style={mutedTextStyle}>
+            {periodLabel}
+          </span>
+          <div className="h-[2px] flex-1 overflow-hidden rounded-full bg-[#ECE6D8]/16">
+            <span
+              ref={mobileBarRef}
+              className="block h-full w-full origin-left rounded-full will-change-transform"
+              style={{ ...activeStyle, transform: 'scaleX(0.06)' }}
+            />
+          </div>
+          <span className="font-mono-label text-[10.5px] uppercase tracking-[0.08em]" style={{ color: activeColor }}>
+            Scroll →
+          </span>
         </div>
       </div>
     </section>

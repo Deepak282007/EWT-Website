@@ -167,7 +167,7 @@ const TEAM_SPOTLIGHT: readonly TeamSpotlightItem[] = [
   {
     name: 'Soumili Das',
     role: 'President · Core 2026-27',
-    img: '/images/team/mgr-soumili-das.webp',
+    img: '/images/team/mgr-soumili-das.webp?v=studio2',
     alt: 'Soumili Das, TCET-EWT President 2026-27 official Instagram reveal card',
     mask: 'cutout-qtr-tr',
     dot: 'bg-coral',
@@ -177,7 +177,7 @@ const TEAM_SPOTLIGHT: readonly TeamSpotlightItem[] = [
   {
     name: 'Harsh Singh',
     role: 'Vice President · Core 2026-27',
-    img: '/images/team/mgr-harsh-singh.webp',
+    img: '/images/team/mgr-harsh-singh.webp?v=studio2',
     alt: 'Harsh Singh, TCET-EWT Vice President 2026-27 official Instagram reveal card',
     mask: 'cutout-arch',
     dot: 'bg-mustard',
@@ -283,9 +283,12 @@ export default function HomePage() {
     tiltZ: 2.4,
     centerScale: 0.04,
     maxWidth: 1024,
+    autoScrollSpeed: 40,
+    pauseAtEdgeMs: 900,
+    resumeIdleMs: 2200,
   });
 
-  useMobileAutoScroll(voicesRailRef, { maxWidth: 640, speedPxPerSec: 24, pauseAtEdgeMs: 1800, resumeIdleMs: 3600 });
+  useMobileAutoScroll(voicesRailRef, { maxWidth: 640, speedPxPerSec: 32, pauseAtEdgeMs: 1100, resumeIdleMs: 2200 });
 
   usePageMeta(
     'The Open Book',

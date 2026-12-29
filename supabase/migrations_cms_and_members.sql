@@ -73,7 +73,22 @@ create policy ewt_members_admin_all on public.ewt_members
   for all using (public.is_admin_or_faculty())
   with check (public.is_admin_or_faculty());
 
--- 4. Secure member login RPC (returns strictly ONE member row matching username + password)
+-- 4. Opaque member session tokens (hashed at rest so members can auto-refresh live hours safely)
+create table if not exists public.ewt_member_sessions (
+  token_hash text primary key,
+  username text not null references public.ewt_members (username) on delete cascade,
+  expires_at timestamptz not null default (now() + interval '30 days'),
+  created_at timestamptz not null default now()
+);
+
+alter table public.ewt_member_sessions enable row level security;
+
+drop policy if exists ewt_member_sessions_admin_all on public.ewt_member_sessions;
+create policy ewt_member_sessions_admin_all on public.ewt_member_sessions
+  for all using (public.is_admin_or_faculty())
+  with check (public.is_admin_or_faculty());
+
+-- 5. Secure member login RPC (returns strictly ONE member row matching username + password + opaque sessionToken)
 create or replace function public.ewt_member_login(p_identifier text, p_password text)
 returns jsonb
 language plpgsql
@@ -83,6 +98,8 @@ as $$
 declare
   m record;
   computed text;
+  raw_token text;
+  tok_hash text;
 begin
   select * into m
   from public.ewt_members
@@ -100,6 +117,16 @@ begin
     return null;
   end if;
 
+  -- Clean up expired tokens for this member and mint a fresh 30-day opaque session token
+  delete from public.ewt_member_sessions
+  where username = m.username and expires_at < now();
+
+  raw_token := encode(gen_random_bytes(24), 'hex');
+  tok_hash := encode(digest('ewt-sess-v1:' || raw_token, 'sha256'), 'hex');
+
+  insert into public.ewt_member_sessions (token_hash, username, expires_at)
+  values (tok_hash, m.username, now() + interval '30 days');
+
   return jsonb_build_object(
     'srNo', m.sr_no,
     'username', m.username,
@@ -114,8 +141,77 @@ begin
     'previousAictePts', m.previous_aicte_pts,
     'facultySignedOff', m.faculty_signed_off,
     'reportSubmitted', m.report_submitted,
-    'activities', m.activities
+    'activities', m.activities,
+    'updatedAt', m.updated_at,
+    'sessionToken', raw_token
   );
+end;
+$$;
+
+-- 5b. Secure live profile refresh RPC (used by /member to pull latest Admin hour edits instantly)
+create or replace function public.ewt_member_get_me(p_token text)
+returns jsonb
+language plpgsql
+security definer
+set search_path = public, extensions
+as $$
+declare
+  tok_hash text;
+  m record;
+begin
+  if length(coalesce(trim(p_token), '')) < 16 then
+    return null;
+  end if;
+
+  tok_hash := encode(digest('ewt-sess-v1:' || trim(p_token), 'sha256'), 'hex');
+
+  select mem.* into m
+  from public.ewt_member_sessions s
+  join public.ewt_members mem on mem.username = s.username
+  where s.token_hash = tok_hash
+    and s.expires_at > now()
+  limit 1;
+
+  if not found then
+    return null;
+  end if;
+
+  return jsonb_build_object(
+    'srNo', m.sr_no,
+    'username', m.username,
+    'name', m.name,
+    'email', m.email,
+    'rollNo', m.roll_no,
+    'classDiv', m.class_div,
+    'branchYear', m.branch_year,
+    'roleType', m.role_type,
+    'position', m.position,
+    'dlleProject', m.dlle_project,
+    'previousAictePts', m.previous_aicte_pts,
+    'facultySignedOff', m.faculty_signed_off,
+    'reportSubmitted', m.report_submitted,
+    'activities', m.activities,
+    'updatedAt', m.updated_at
+  );
+end;
+$$;
+
+-- 5c. Revoke opaque member session token on sign-out
+create or replace function public.ewt_member_logout(p_token text)
+returns boolean
+language plpgsql
+security definer
+set search_path = public, extensions
+as $$
+declare
+  tok_hash text;
+begin
+  if length(coalesce(trim(p_token), '')) < 16 then
+    return false;
+  end if;
+  tok_hash := encode(digest('ewt-sess-v1:' || trim(p_token), 'sha256'), 'hex');
+  delete from public.ewt_member_sessions where token_hash = tok_hash;
+  return true;
 end;
 $$;
 
@@ -198,6 +294,10 @@ create policy ewt_corrections_admin_all on public.ewt_correction_requests
 
 revoke all on function public.ewt_member_login(text, text) from public;
 grant execute on function public.ewt_member_login(text, text) to anon, authenticated;
+revoke all on function public.ewt_member_get_me(text) from public;
+grant execute on function public.ewt_member_get_me(text) to anon, authenticated;
+revoke all on function public.ewt_member_logout(text) from public;
+grant execute on function public.ewt_member_logout(text) to anon, authenticated;
 grant execute on function public.ewt_member_change_password(text, text, text) to anon, authenticated;
 
 -- Storage bucket note:

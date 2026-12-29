@@ -291,9 +291,10 @@ export function getVerifiedImagePaths(): string[] {
 
 export function getSafePublicImage(path: string | null | undefined): string | null {
   if (!path) return null;
-  if (VERIFIED_SAFE_IMAGES.has(path)) return path;
+  const basePath = path.split('?')[0] ?? path;
+  if (VERIFIED_SAFE_IMAGES.has(basePath)) return path;
   // Allow verified drive-archive assets, Supabase Storage HTTPS URLs, and uploaded WebP/JPEG data URLs.
-  if (/^\/images\/(drive|team|portraits|brand|epiphany)\/[A-Za-z0-9._/-]+\.(webp|png|jpg|jpeg)$/i.test(path)) {
+  if (/^\/images\/(drive|team|portraits|brand|epiphany)\/[A-Za-z0-9._/-]+\.(webp|png|jpg|jpeg)(\?v=[A-Za-z0-9_-]+)?$/i.test(path)) {
     return path;
   }
   if (/^https:\/\/[^\s"'<>]+$/i.test(path)) return path;

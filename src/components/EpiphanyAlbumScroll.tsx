@@ -201,6 +201,9 @@ export function EpiphanyAlbumScroll({
     centerScale: 0.05,
     maxWidth: 1024,
     enabled: !isDesktop,
+    autoScrollSpeed: 40,
+    pauseAtEdgeMs: 900,
+    resumeIdleMs: 2200,
   });
 
   useEffect(() => {
@@ -863,10 +866,12 @@ export function EpiphanyAlbumScroll({
                 { src: '/images/p35_x2858.webp', alt: 'Matrubhumi School students', label: 'Weekend schools', page: 35 },
                 { src: '/images/p37_x2873.webp', alt: 'Seva Vivek rakhi stall', label: 'Rakhi stall', page: 37 },
                 { src: '/images/p41_x2896.webp', alt: 'Bhajan Sandhya at Gateway of India', label: 'Gateway of India', page: 41 },
+                { src: '/images/drive/swachhata-group-wide.webp', alt: 'Swachhata Pakhwada cleanliness drive group', label: 'Swachhata drive', page: 38 },
+                { src: '/images/drive/diwali-group-wide.webp', alt: 'TCET-EWT festive celebration group', label: 'Campus drives', page: 31 },
               ].map((item) => (
                 <div key={item.src} data-m-print-slot className="w-[228px] shrink-0 snap-center will-change-transform">
                   <p className="mb-2 text-center font-hand text-[19px] text-[#ECE6D8]/85">{item.label}</p>
-                  <div className={item.page === 41 ? 'aspect-[3/2] w-full' : 'aspect-[4/5] w-full'}>
+                  <div className={item.page === 41 || item.src.includes('/drive/') ? 'aspect-[3/2] w-full' : 'aspect-[4/5] w-full'}>
                     <PrintCard
                       src={item.src}
                       alt={item.alt}
@@ -874,7 +879,7 @@ export function EpiphanyAlbumScroll({
                       pageNum={item.page}
                       onJumpToPage={onJumpToPage}
                       className="h-full w-full"
-                      imgClass={item.page === 41 ? 'object-cover object-center' : 'object-cover object-[50%_18%]'}
+                      imgClass={item.page === 41 || item.src.includes('/drive/') ? 'object-cover object-center' : 'object-cover object-[50%_18%]'}
                     />
                   </div>
                 </div>

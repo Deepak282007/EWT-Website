@@ -60,9 +60,9 @@ export function useMobileAutoScroll(
 ): void {
   const {
     maxWidth = 1024,
-    speedPxPerSec = 30,
-    pauseAtEdgeMs = 1400,
-    resumeIdleMs = 3200,
+    speedPxPerSec = 38,
+    pauseAtEdgeMs = 950,
+    resumeIdleMs = 2200,
     enabled = true,
     pauseRef,
   } = opts;
@@ -77,13 +77,18 @@ export function useMobileAutoScroll(
     let inView = typeof IntersectionObserver === 'undefined';
     let userPausedUntil = 0;
     let edgePausedUntil = 0;
-    let isPointerDown = false;
+    let isHorizDragging = false;
     let direction = 1;
     let lastTime = 0;
     let virtualLeft = rail.scrollLeft;
     let lastProgrammaticLeft = rail.scrollLeft;
+    let lastWrittenInt = Math.round(rail.scrollLeft);
     let lastWriteAt = 0;
+    let stuckFrames = 0;
     let snapDisabled = false;
+    let touchStartX = 0;
+    let touchStartY = 0;
+    let touchActive = false;
 
     const restoreSnap = () => {
       if (snapDisabled) {
@@ -102,6 +107,9 @@ export function useMobileAutoScroll(
     const pauseFor = (durationMs = resumeIdleMs, shouldRestoreSnap = false) => {
       userPausedUntil = Math.max(userPausedUntil, performance.now() + durationMs);
       virtualLeft = rail.scrollLeft;
+      lastProgrammaticLeft = rail.scrollLeft;
+      lastWrittenInt = Math.round(rail.scrollLeft);
+      stuckFrames = 0;
       if (shouldRestoreSnap) restoreSnap();
     };
 
@@ -117,15 +125,17 @@ export function useMobileAutoScroll(
         restoreSnap();
         return;
       }
-      if (isPointerDown || now < userPausedUntil || now < edgePausedUntil) {
+      if (isHorizDragging || now < userPausedUntil || now < edgePausedUntil) {
         lastTime = now;
         virtualLeft = rail.scrollLeft;
+        lastWrittenInt = Math.round(rail.scrollLeft);
         raf = requestAnimationFrame(step);
         return;
       }
-      const maxScroll = rail.scrollWidth - rail.clientWidth;
+      const maxScroll = Math.max(0, rail.scrollWidth - rail.clientWidth);
       if (maxScroll <= 12) {
         restoreSnap();
+        raf = requestAnimationFrame(step);
         return;
       }
       const dt = lastTime ? Math.min(0.05, (now - lastTime) / 1000) : 0;
@@ -138,15 +148,42 @@ export function useMobileAutoScroll(
           virtualLeft = maxScroll;
           direction = -1;
           edgePausedUntil = now + pauseAtEdgeMs;
+          stuckFrames = 0;
         } else if (virtualLeft <= 0) {
           virtualLeft = 0;
           direction = 1;
           edgePausedUntil = now + pauseAtEdgeMs;
+          stuckFrames = 0;
         }
 
-        lastProgrammaticLeft = virtualLeft;
-        lastWriteAt = now;
-        rail.scrollLeft = virtualLeft;
+        const nextInt = Math.round(virtualLeft);
+        if (nextInt !== lastWrittenInt) {
+          const prevActual = rail.scrollLeft;
+          lastWriteAt = now;
+          rail.scrollLeft = nextInt;
+          const actual = rail.scrollLeft;
+          lastWrittenInt = nextInt;
+          lastProgrammaticLeft = actual;
+
+          // Edge-clamping guard for mobile Chrome fractional DPR (1-2px short of maxScroll)
+          if (Math.abs(actual - prevActual) < 0.25) {
+            stuckFrames += 1;
+            if (stuckFrames >= 12) {
+              if (actual > maxScroll * 0.65) {
+                direction = -1;
+                virtualLeft = actual;
+                edgePausedUntil = now + pauseAtEdgeMs;
+              } else if (actual < maxScroll * 0.35) {
+                direction = 1;
+                virtualLeft = actual;
+                edgePausedUntil = now + pauseAtEdgeMs;
+              }
+              stuckFrames = 0;
+            }
+          } else {
+            stuckFrames = 0;
+          }
+        }
       }
       raf = requestAnimationFrame(step);
     };
@@ -155,6 +192,7 @@ export function useMobileAutoScroll(
       if (!raf && inView && !document.hidden && window.innerWidth < maxWidth) {
         virtualLeft = rail.scrollLeft;
         lastProgrammaticLeft = rail.scrollLeft;
+        lastWrittenInt = Math.round(rail.scrollLeft);
         lastTime = performance.now();
         raf = requestAnimationFrame(step);
       }
@@ -175,7 +213,7 @@ export function useMobileAutoScroll(
               if (inView) startLoop();
               else stopLoop();
             },
-            { threshold: 0.12 },
+            { threshold: 0.08 },
           )
         : null;
     io?.observe(rail);
@@ -189,13 +227,40 @@ export function useMobileAutoScroll(
       else startLoop();
     };
 
-    // Yield immediately without abruptly snapping mid-pixel on touchstart
-    const onTouchStart = () => {
-      isPointerDown = true;
-      pauseFor(resumeIdleMs, false);
+    // Only pause on actual horizontal swipes — vertical page scrolling must NEVER freeze rails!
+    const onTouchStart = (e: TouchEvent) => {
+      const t = e.touches[0];
+      if (!t) return;
+      touchActive = true;
+      touchStartX = t.clientX;
+      touchStartY = t.clientY;
+    };
+    const onTouchMove = (e: TouchEvent) => {
+      if (!touchActive) return;
+      const t = e.touches[0];
+      if (!t) return;
+      const dx = Math.abs(t.clientX - touchStartX);
+      const dy = Math.abs(t.clientY - touchStartY);
+      if (dx > 8 && dx > dy * 1.15) {
+        isHorizDragging = true;
+        pauseFor(resumeIdleMs, false);
+      }
     };
     const onTouchEnd = () => {
-      isPointerDown = false;
+      touchActive = false;
+      if (isHorizDragging) {
+        isHorizDragging = false;
+        pauseFor(resumeIdleMs, true);
+      }
+    };
+    const onPointerDown = (e: PointerEvent) => {
+      if (e.pointerType === 'touch') return;
+      isHorizDragging = true;
+      pauseFor(resumeIdleMs, false);
+    };
+    const onPointerUp = (e: PointerEvent) => {
+      if (e.pointerType === 'touch') return;
+      isHorizDragging = false;
       pauseFor(resumeIdleMs, true);
     };
     const onWheelOrFocus = () => {
@@ -203,23 +268,25 @@ export function useMobileAutoScroll(
     };
     const onScrollSync = () => {
       const now = performance.now();
-      const driftedFromAuto = Math.abs(rail.scrollLeft - lastProgrammaticLeft) > 2;
-      const isUserScroll = isPointerDown || now - lastWriteAt > 80 || driftedFromAuto;
+      const driftedFromAuto = Math.abs(rail.scrollLeft - lastProgrammaticLeft) > 3;
+      const isUserScroll = isHorizDragging || (now - lastWriteAt > 120 && driftedFromAuto);
       if (isUserScroll) {
         virtualLeft = rail.scrollLeft;
-        // Extend idle window while momentum scrolling is still moving
-        if (now < userPausedUntil || isPointerDown) {
+        lastProgrammaticLeft = rail.scrollLeft;
+        lastWrittenInt = Math.round(rail.scrollLeft);
+        if (isHorizDragging || driftedFromAuto) {
           userPausedUntil = now + resumeIdleMs;
         }
       }
     };
 
     rail.addEventListener('touchstart', onTouchStart, { passive: true });
+    rail.addEventListener('touchmove', onTouchMove, { passive: true });
     rail.addEventListener('touchend', onTouchEnd, { passive: true });
     rail.addEventListener('touchcancel', onTouchEnd, { passive: true });
-    rail.addEventListener('pointerdown', onTouchStart, { passive: true });
-    rail.addEventListener('pointerup', onTouchEnd, { passive: true });
-    rail.addEventListener('pointercancel', onTouchEnd, { passive: true });
+    rail.addEventListener('pointerdown', onPointerDown, { passive: true });
+    rail.addEventListener('pointerup', onPointerUp, { passive: true });
+    rail.addEventListener('pointercancel', onPointerUp, { passive: true });
     rail.addEventListener('wheel', onWheelOrFocus, { passive: true });
     rail.addEventListener('focusin', onWheelOrFocus);
     rail.addEventListener('scroll', onScrollSync, { passive: true });
@@ -233,11 +300,12 @@ export function useMobileAutoScroll(
       io?.disconnect();
       if (pauseRef) pauseRef.current = null;
       rail.removeEventListener('touchstart', onTouchStart);
+      rail.removeEventListener('touchmove', onTouchMove);
       rail.removeEventListener('touchend', onTouchEnd);
       rail.removeEventListener('touchcancel', onTouchEnd);
-      rail.removeEventListener('pointerdown', onTouchStart);
-      rail.removeEventListener('pointerup', onTouchEnd);
-      rail.removeEventListener('pointercancel', onTouchEnd);
+      rail.removeEventListener('pointerdown', onPointerDown);
+      rail.removeEventListener('pointerup', onPointerUp);
+      rail.removeEventListener('pointercancel', onPointerUp);
       rail.removeEventListener('wheel', onWheelOrFocus);
       rail.removeEventListener('focusin', onWheelOrFocus);
       rail.removeEventListener('scroll', onScrollSync);

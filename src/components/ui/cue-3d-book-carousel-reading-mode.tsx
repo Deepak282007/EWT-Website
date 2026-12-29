@@ -384,12 +384,152 @@ function PageSurface({ book, pageNum, side, onClose, compact = false }: PageSurf
   );
 }
 
+interface MobileFlipAnim {
+  dir: 'next' | 'prev';
+  fromPage: number;
+  toPage: number;
+}
+
+interface MobileSinglePageReaderProps {
+  book: Book;
+  page: number;
+  flip: MobileFlipAnim | null;
+  flipPhase: 'ready' | 'active';
+  onPrev: () => void;
+  onNext: () => void;
+  onClose: () => void;
+  dark?: boolean;
+}
+
+/** Crisp single-page 3D leaf-turn reader built specifically for phone viewports (no duplicate spread). */
+function MobileSinglePageReader({
+  book,
+  page,
+  flip,
+  flipPhase,
+  onPrev,
+  onNext,
+  onClose,
+  dark = false,
+}: MobileSinglePageReaderProps) {
+  const total = book.pages ?? 1;
+  const swipeRef = useRef<{ x: number; y: number } | null>(null);
+  const canPrev = page > 1;
+  const canNext = page < total;
+
+  // Base static page revealed underneath the turning leaf
+  const basePage = flip ? (flip.dir === 'next' ? flip.toPage : flip.fromPage) : page;
+  // Moving leaf page turning over the spine
+  const leafPage = flip ? (flip.dir === 'next' ? flip.fromPage : flip.toPage) : page;
+
+  const onPointerDown = (e: React.PointerEvent) => {
+    if ((e.target as HTMLElement).closest('button, a')) return;
+    swipeRef.current = { x: e.clientX, y: e.clientY };
+  };
+  const onPointerUp = (e: React.PointerEvent) => {
+    if (!swipeRef.current) return;
+    const dx = e.clientX - swipeRef.current.x;
+    const dy = e.clientY - swipeRef.current.y;
+    swipeRef.current = null;
+    if (Math.abs(dx) > 36 && Math.abs(dx) > Math.abs(dy)) {
+      if (dx < 0 && canNext) onNext();
+      else if (dx > 0 && canPrev) onPrev();
+    }
+  };
+
+  return (
+    <div
+      className="flex h-full w-full items-center justify-center px-3"
+      style={{ perspective: '1400px', touchAction: 'pan-y' }}
+      onPointerDown={onPointerDown}
+      onPointerUp={onPointerUp}
+    >
+      <div
+        className={cn(
+          'relative aspect-[849/1200] h-full max-w-full rounded-[6px]',
+          dark
+            ? 'shadow-[0_24px_60px_rgba(0,0,0,0.6)]'
+            : 'shadow-[0_18px_44px_rgba(31,11,8,0.28)]',
+        )}
+        style={{
+          backgroundColor: book.color,
+          padding: '4px 5px 5px 8px',
+          transformStyle: 'preserve-3d',
+        }}
+      >
+        {/* Subtle stacked page edge thickness on the right */}
+        <div
+          aria-hidden="true"
+          className="pointer-events-none absolute -right-[3px] top-[5px] bottom-[5px] w-[4px] rounded-r-[3px] bg-[#EFE8DB] shadow-[1px_0_0_rgba(31,11,8,0.18)]"
+        />
+
+        {/* Underlying crisp readable page */}
+        <div className="relative h-full w-full overflow-hidden rounded-[3px] bg-[#FDFBF7]">
+          <PageSurface book={book} pageNum={basePage} side="right" onClose={onClose} />
+
+          {/* Invisible tap zones for effortless one-hand mobile reading */}
+          <button
+            type="button"
+            onClick={onPrev}
+            disabled={!canPrev}
+            aria-label="Previous page"
+            className="absolute inset-y-0 left-0 z-[10] w-[28%] cursor-w-resize focus:outline-none disabled:cursor-default"
+          />
+          <button
+            type="button"
+            onClick={onNext}
+            disabled={!canNext}
+            aria-label="Next page"
+            className="absolute inset-y-0 right-0 z-[10] w-[28%] cursor-e-resize focus:outline-none disabled:cursor-default"
+          />
+        </div>
+
+        {/* Real 3D turning leaf on top */}
+        {flip && (
+          <div
+            aria-hidden="true"
+            className="pointer-events-none absolute top-[4px] bottom-[5px] left-[8px] right-[5px] z-[20] origin-left"
+            style={{
+              transformStyle: 'preserve-3d',
+              transition: `transform ${FLIP_DURATION_MS}ms cubic-bezier(0.24, 0.78, 0.22, 1), opacity ${FLIP_DURATION_MS}ms ease`,
+              transform:
+                flip.dir === 'next'
+                  ? flipPhase === 'active'
+                    ? 'rotateY(-112deg) translateZ(4px)'
+                    : 'rotateY(0deg) translateZ(4px)'
+                  : flipPhase === 'active'
+                    ? 'rotateY(0deg) translateZ(4px)'
+                    : 'rotateY(-112deg) translateZ(4px)',
+              opacity:
+                flip.dir === 'next'
+                  ? flipPhase === 'active'
+                    ? 0.08
+                    : 1
+                  : flipPhase === 'active'
+                    ? 1
+                    : 0.08,
+            }}
+          >
+            <div
+              className="absolute inset-0 overflow-hidden rounded-[3px] bg-[#FDFBF7] shadow-[10px_0_28px_rgba(20,10,6,0.34)]"
+              style={{ backfaceVisibility: 'hidden', WebkitBackfaceVisibility: 'hidden' }}
+            >
+              <PageSurface book={book} pageNum={leafPage} side="right" compact />
+            </div>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
+
 interface FullscreenSpreadProps {
   book: Book;
   spreadIdx: number;
   mobilePage: number;
   isNarrow: boolean;
   flipAnim: FlipAnim | null;
+  mobileFlip: MobileFlipAnim | null;
   flipPhase: 'ready' | 'active';
   onPrev: () => void;
   onNext: () => void;
@@ -402,6 +542,7 @@ function FullscreenSpread({
   mobilePage,
   isNarrow,
   flipAnim,
+  mobileFlip,
   flipPhase,
   onPrev,
   onNext,
@@ -450,29 +591,16 @@ function FullscreenSpread({
 
   if (isNarrow) {
     return (
-      <div
-        className="flex h-full w-full items-center justify-center px-3"
-        onPointerDown={onPointerDown}
-        onPointerUp={onPointerUp}
-      >
-        <div className="relative h-full w-full max-w-[440px] overflow-hidden rounded-[8px] border border-espresso/15 bg-[#FDFBF7] shadow-[0_24px_56px_rgba(12,6,4,0.45)]">
-          <PageSurface book={book} pageNum={mobilePage} side="right" onClose={onClose} />
-          <button
-            type="button"
-            onClick={onPrev}
-            disabled={!canPrev}
-            aria-label="Previous page"
-            className="absolute inset-y-0 left-0 w-1/4"
-          />
-          <button
-            type="button"
-            onClick={onNext}
-            disabled={!canNext}
-            aria-label="Next page"
-            className="absolute inset-y-0 right-0 w-1/4"
-          />
-        </div>
-      </div>
+      <MobileSinglePageReader
+        book={book}
+        page={mobilePage}
+        flip={mobileFlip}
+        flipPhase={flipPhase}
+        onPrev={onPrev}
+        onNext={onNext}
+        onClose={onClose}
+        dark
+      />
     );
   }
 
@@ -628,6 +756,7 @@ export function BookCarousel3D({
   const [spreadIdx, setSpreadIdx] = useState(0);
   const [mobilePage, setMobilePage] = useState(2);
   const [flipAnim, setFlipAnim] = useState<FlipAnim | null>(null);
+  const [mobileFlip, setMobileFlip] = useState<MobileFlipAnim | null>(null);
   const [flipPhase, setFlipPhase] = useState<'ready' | 'active'>('ready');
 
   const stateRef = useRef({
@@ -709,6 +838,7 @@ export function BookCarousel3D({
         flipTimerRef.current = null;
       }
       setFlipAnim(null);
+      setMobileFlip(null);
       setFlipPhase('ready');
       setSpreadIdx(pageToSpreadIdx(targetPage, total));
       setMobilePage(Math.max(1, Math.min(total, targetPage)));
@@ -735,6 +865,7 @@ export function BookCarousel3D({
     }
     setIsFullscreen(false);
     setFlipAnim(null);
+    setMobileFlip(null);
     setFlipPhase('ready');
     stateRef.current.opened = -1;
     setOpenedIndex(null);
@@ -788,9 +919,24 @@ export function BookCarousel3D({
       const total = book.pages ?? 1;
 
       if (isNarrow) {
-        setMobilePage((p) =>
-          dir === 'next' ? Math.min(total, p + 1) : Math.max(1, p - 1),
-        );
+        if (mobileFlip) return;
+        const nextPage = dir === 'next' ? Math.min(total, mobilePage + 1) : Math.max(1, mobilePage - 1);
+        if (nextPage === mobilePage) return;
+        if (reduceMotionRef.current) {
+          setMobilePage(nextPage);
+          return;
+        }
+        setFlipPhase('ready');
+        setMobileFlip({ dir, fromPage: mobilePage, toPage: nextPage });
+        requestAnimationFrame(() => {
+          requestAnimationFrame(() => setFlipPhase('active'));
+        });
+        if (flipTimerRef.current) window.clearTimeout(flipTimerRef.current);
+        flipTimerRef.current = window.setTimeout(() => {
+          setMobilePage(nextPage);
+          setMobileFlip(null);
+          setFlipPhase('ready');
+        }, FLIP_DURATION_MS + 20);
         return;
       }
 
@@ -817,7 +963,7 @@ export function BookCarousel3D({
         setFlipPhase('ready');
       }, FLIP_DURATION_MS + 20);
     },
-    [openedIndex, books, isNarrow, flipAnim, spreadIdx],
+    [openedIndex, books, isNarrow, flipAnim, mobileFlip, mobilePage, spreadIdx],
   );
 
   const jumpInsideActiveBook = useCallback(
@@ -1367,7 +1513,10 @@ export function BookCarousel3D({
       <div className="spread pb-14 lg:pb-20">
         <div
           ref={stageRef}
-          className="ep-bc-stage relative h-[450px] overflow-hidden rounded-[24px] border border-espresso/14 bg-[#EDE5D7] shadow-[0_28px_64px_rgba(31,11,8,0.12)] sm:h-[640px] sm:rounded-[28px] lg:h-[700px]"
+          className={cn(
+            'ep-bc-stage relative overflow-hidden rounded-[24px] border border-espresso/14 bg-[#EDE5D7] shadow-[0_28px_64px_rgba(31,11,8,0.12)] transition-[height] duration-300 sm:h-[640px] sm:rounded-[28px] lg:h-[700px]',
+            isNarrow && isReading ? 'h-[580px]' : 'h-[450px]',
+          )}
           data-reading={isReading ? 'true' : 'false'}
           role="region"
           aria-label="Interactive 3D Epiphany magazine shelf and reader"
@@ -1473,8 +1622,13 @@ export function BookCarousel3D({
             <ChevronRight aria-hidden="true" className="h-5 w-5" />
           </button>
 
-          {/* True continuous 3D Bookshelf Scene (ZERO swap! Reading happens ON the book itself!) */}
-          <div className="ep-bc-scene">
+          {/* True continuous 3D Bookshelf Scene (fades away on narrow phones when single-page reader opens) */}
+          <div
+            className={cn(
+              'ep-bc-scene transition-opacity duration-300',
+              isNarrow && isReading && 'pointer-events-none opacity-0',
+            )}
+          >
             <div className="ep-bc-track">
               {books.map((b, i) => {
                 const sW = b.spineW || 44;
@@ -1726,6 +1880,21 @@ export function BookCarousel3D({
             </div>
           </div>
 
+          {/* Dedicated crisp single-page 3D flip reader on phones (zero text overlap, zero duplicate spread) */}
+          {isNarrow && isReading && openedBook && (
+            <div className="absolute inset-x-0 top-[74px] bottom-[80px] z-[220] flex items-center justify-center">
+              <MobileSinglePageReader
+                book={openedBook}
+                page={mobilePage}
+                flip={mobileFlip}
+                flipPhase={flipPhase}
+                onPrev={() => triggerFlip('prev')}
+                onNext={() => triggerFlip('next')}
+                onClose={closeReading}
+              />
+            </div>
+          )}
+
           {/* Grounded Deep Walnut Bookshelf Plinth (sits crisp ABOVE scrim, never washed out!) */}
           <div aria-hidden="true" className="pointer-events-none absolute inset-x-0 bottom-0 z-[25]">
             <div className="relative mx-auto h-0 w-full">
@@ -1963,6 +2132,7 @@ export function BookCarousel3D({
               mobilePage={mobilePage}
               isNarrow={isNarrow}
               flipAnim={flipAnim}
+              mobileFlip={mobileFlip}
               flipPhase={flipPhase}
               onPrev={() => triggerFlip('prev')}
               onNext={() => triggerFlip('next')}

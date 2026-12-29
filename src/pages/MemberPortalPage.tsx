@@ -11,6 +11,7 @@ import {
   Lock,
   LogOut,
   Mail,
+  RefreshCw,
   ShieldCheck,
 } from 'lucide-react';
 import { BookLogo } from '@/components/BookLogo';
@@ -30,14 +31,17 @@ import {
   HOURS_PER_AICTE_POINT,
   MEMBER_SESSION_KEY,
   ROADMAP_LANES,
+  ROSTER_BROADCAST_CHANNEL,
   ROSTER_UPDATED_EVENT,
   TUNNEL_PHOTOS,
   authenticateMember,
   changeMemberPassword,
-  findMemberByIdentity,
   formatPts,
   hoursToAictePoints,
   loadMemberRoster,
+  logoutMemberFromSupabase,
+  refreshMemberFromSupabase,
+  resolveActiveMember,
   type MemberProfile,
   type UpcomingMemberEvent,
 } from '@/data/memberPortal';
@@ -600,24 +604,101 @@ export default function MemberPortalPage() {
   const [rsvps, setRsvps] = useLocalStorageState<LocalRsvp[]>(RSVP_STORAGE_KEY, []);
   const [eventFilter, setEventFilter] = useState<EventFilter>('All');
 
+  const [refreshing, setRefreshing] = useState(false);
+  const [refreshNote, setRefreshNote] = useState<string | null>(null);
+  const [pollSupported, setPollSupported] = useState(true);
+
   useEffect(() => {
     const sync = () => setRoster(loadMemberRoster());
     window.addEventListener(ROSTER_UPDATED_EVENT, sync);
     window.addEventListener('storage', sync);
+    let ch: BroadcastChannel | null = null;
+    try {
+      if (typeof BroadcastChannel !== 'undefined') {
+        ch = new BroadcastChannel(ROSTER_BROADCAST_CHANNEL);
+        ch.onmessage = sync;
+      }
+    } catch {
+      ch = null;
+    }
     return () => {
       window.removeEventListener(ROSTER_UPDATED_EVENT, sync);
       window.removeEventListener('storage', sync);
+      ch?.close();
     };
   }, []);
 
-  // Always resolve the latest hours & Admin sign-offs from the shared roster
-  const member = useMemo(() => {
-    if (!sessionMember) return null;
-    return (
-      findMemberByIdentity(roster, sessionMember.username ?? sessionMember.email, sessionMember.rollNo) ??
-      sessionMember
-    );
-  }, [sessionMember, roster]);
+  // Resolve the freshest member record without letting the stale static seed overwrite Supabase data
+  const member = useMemo(
+    () => resolveActiveMember(sessionMember, roster),
+    [sessionMember, roster],
+  );
+
+  // Instant cross-device refresh when sessionToken is issued by Supabase ewt_member_login
+  useEffect(() => {
+    const token = sessionMember?.sessionToken;
+    if (!token || !pollSupported) return;
+    let cancelled = false;
+
+    const pullLatest = async () => {
+      if (document.visibilityState === 'hidden') return;
+      const res = await refreshMemberFromSupabase(token);
+      if (cancelled) return;
+      if (res.ok) {
+        setMember(res.member);
+        return;
+      }
+      if (res.unsupported) {
+        setPollSupported(false);
+      } else if (res.expired) {
+        setMember(null);
+      }
+    };
+
+    pullLatest();
+    const interval = window.setInterval(pullLatest, 15000);
+    const onFocus = () => { pullLatest(); };
+    window.addEventListener('focus', onFocus);
+    document.addEventListener('visibilitychange', onFocus);
+    return () => {
+      cancelled = true;
+      window.clearInterval(interval);
+      window.removeEventListener('focus', onFocus);
+      document.removeEventListener('visibilitychange', onFocus);
+    };
+  }, [sessionMember?.sessionToken, pollSupported, setMember]);
+
+  const handleManualRefresh = async () => {
+    setRefreshing(true);
+    setRefreshNote(null);
+    const freshRoster = loadMemberRoster();
+    setRoster(freshRoster);
+
+    const token = sessionMember?.sessionToken;
+    if (token) {
+      const res = await refreshMemberFromSupabase(token);
+      if (res.ok) {
+        setMember(res.member);
+        setRefreshNote('Synced latest hours from server.');
+      } else if (res.expired) {
+        setMember(null);
+      } else if (res.unsupported) {
+        setRefreshNote('Sign out and sign back in to pull the latest server update.');
+      } else {
+        setRefreshNote('Could not reach server. Showing last saved record.');
+      }
+    } else if (sessionMember?.source === 'supabase') {
+      setRefreshNote('Sign out and sign back in to pull the latest server update.');
+    } else {
+      setRefreshNote('Refreshed local record.');
+    }
+    setRefreshing(false);
+  };
+
+  const handleSignOut = () => {
+    void logoutMemberFromSupabase(sessionMember?.sessionToken);
+    setMember(null);
+  };
 
   // Self-service correction request drawer & member history
   const [allCorrections, setAllCorrections] = useState<CorrectionRequest[]>(() => loadCorrectionRequests());
@@ -810,7 +891,7 @@ export default function MemberPortalPage() {
             </div>
             <button
               type="button"
-              onClick={() => setMember(null)}
+              onClick={handleSignOut}
               className="inline-flex min-h-[38px] items-center gap-1.5 rounded-full border-[1.5px] border-[#0e0e10]/20 bg-white px-3.5 text-[12px] font-semibold text-[#0e0e10] lg:hidden"
             >
               <LogOut className="h-3.5 w-3.5" aria-hidden="true" />
@@ -856,7 +937,7 @@ export default function MemberPortalPage() {
             </p>
             <button
               type="button"
-              onClick={() => setMember(null)}
+              onClick={handleSignOut}
               className="mt-2 inline-flex min-h-[28px] items-center justify-center gap-1 rounded-full bg-[#eef0f3] px-3 text-[11.5px] font-bold tracking-[-0.01em] text-[#0e0e10] transition-colors hover:bg-[#0e0e10] hover:text-white"
             >
               <LogOut className="h-3 w-3" aria-hidden="true" />
@@ -880,7 +961,21 @@ export default function MemberPortalPage() {
                     <Lock className="h-3 w-3" aria-hidden="true" />
                     <span>Allotted by Admin</span>
                   </span>
+                  <button
+                    type="button"
+                    disabled={refreshing}
+                    onClick={handleManualRefresh}
+                    className="inline-flex min-h-[30px] items-center gap-1.5 rounded-full border border-[#0e0e10]/20 bg-white px-3 py-1 font-mono-label text-[11.5px] text-[#0e0e10] transition-colors hover:bg-[#0e0e10] hover:text-white disabled:opacity-60"
+                  >
+                    <RefreshCw className={cn('h-3 w-3', refreshing && 'animate-spin')} aria-hidden="true" />
+                    <span>{refreshing ? 'Syncing…' : 'Refresh'}</span>
+                  </button>
                 </div>
+                {refreshNote && (
+                  <p role="status" className="mt-2 text-[12.5px] font-medium text-[#575a62]">
+                    {refreshNote}
+                  </p>
+                )}
                 <h1
                   id="member-hero-title"
                   className="merge-font-display mt-4 max-w-[14ch] text-[clamp(2.35rem,4.7vw,4.15rem)] text-[#0e0e10]"
@@ -1567,7 +1662,7 @@ export default function MemberPortalPage() {
                     )}
                     <button
                       type="button"
-                      onClick={() => setMember(null)}
+                      onClick={handleSignOut}
                       className="inline-flex min-h-[42px] items-center justify-center gap-2 rounded-full border border-white/25 px-5 text-[13px] font-medium text-white/85 hover:bg-white/10"
                     >
                       <LogOut className="h-3.5 w-3.5" aria-hidden="true" />

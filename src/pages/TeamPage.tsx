@@ -135,9 +135,9 @@ export default function TeamPage() {
     tiltZ: 3.4,
     centerScale: 0.055,
     maxWidth: 1024,
-    autoScrollSpeed: 32,
-    pauseAtEdgeMs: 1600,
-    resumeIdleMs: 3600,
+    autoScrollSpeed: 42,
+    pauseAtEdgeMs: 900,
+    resumeIdleMs: 2200,
   });
 
   const handleDomainDossierChange = useCallback(() => {

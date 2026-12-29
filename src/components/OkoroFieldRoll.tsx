@@ -231,9 +231,9 @@ export function OkoroFieldRoll({ onJumpToPage }: OkoroFieldRollProps) {
 
   useMobileAutoScroll(railRef, {
     maxWidth: 1024,
-    speedPxPerSec: 32,
-    pauseAtEdgeMs: 1400,
-    resumeIdleMs: 3200,
+    speedPxPerSec: 42,
+    pauseAtEdgeMs: 900,
+    resumeIdleMs: 2200,
     enabled: lightboxIdx === null,
   });
 

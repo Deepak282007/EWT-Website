@@ -1,6 +1,5 @@
 import { useEffect, useRef, useState, type ChangeEvent, type FormEvent, type ReactNode } from 'react';
 import { Link } from 'react-router-dom';
-import { createClient } from '@supabase/supabase-js';
 import { CloudUpload, Eye, EyeOff, Lock, LogOut, RotateCcw, ShieldCheck } from 'lucide-react';
 import { useSnapshot } from '@/hooks/useSnapshot';
 import { usePageMeta } from '@/hooks/usePageMeta';
@@ -21,7 +20,7 @@ import {
   getPendingCorrectionCount,
 } from '@/lib/corrections';
 import { isStrictSupabaseAuth, loadMemberRoster } from '@/data/memberPortal';
-import { isSupabaseConfigured, uploadMediaToSupabase } from '@/lib/supabase';
+import { getSupabaseClient, isSupabaseConfigured, uploadMediaToSupabase } from '@/lib/supabase';
 import { AdminHoursPanel } from '@/components/AdminHoursPanel';
 import {
   CompletedEventsCmsPanel,
@@ -35,9 +34,7 @@ import type { SiteContent } from '@/data/cmsDefaults';
 import { cn, getVerifiedImagePaths } from '@/lib/utils';
 import type { SnapshotData } from '@/types/snapshot';
 
-const AUTH_URL = import.meta.env.VITE_SUPABASE_URL as string | undefined;
-const AUTH_KEY = import.meta.env.VITE_SUPABASE_ANON_KEY as string | undefined;
-const IS_CONFIGURED = Boolean(AUTH_URL && AUTH_KEY);
+const IS_CONFIGURED = isSupabaseConfigured;
 const VERIFIED_IMAGES = getVerifiedImagePaths();
 
 type ArchiveItem = SnapshotData['epiphany']['archive'][number];
@@ -311,6 +308,26 @@ export default function AdminPage() {
   const [showPassword, setShowPassword] = useState(false);
   const [authBusy, setAuthBusy] = useState(false);
   const [signedIn, setSignedIn] = useState<boolean>(() => isAdminSessionActive());
+
+  useEffect(() => {
+    const client = getSupabaseClient();
+    if (!client) return;
+    let active = true;
+    client.auth.getSession().then(async ({ data }) => {
+      if (!active || !data.session?.user) return;
+      const { data: profile } = await client
+        .from('profiles')
+        .select('role')
+        .eq('id', data.session.user.id)
+        .single();
+      if (active && profile && ['admin', 'faculty'].includes(profile.role)) {
+        setSignedIn(true);
+      }
+    }).catch(() => undefined);
+    return () => {
+      active = false;
+    };
+  }, []);
   const [openEvent, setOpenEvent] = useState<number | null>(null);
   const [openArchive, setOpenArchive] = useState<number | null>(null);
   const [openProgramme, setOpenProgramme] = useState<number | null>(null);
@@ -452,8 +469,8 @@ export default function AdminPage() {
       }
 
       // 2. Production Supabase Auth (email + password mapped to admin/faculty profile)
-      if (!AUTH_URL || !AUTH_KEY) return;
-      const client = createClient(AUTH_URL, AUTH_KEY);
+      const client = getSupabaseClient();
+      if (!client) return;
       const { data, error } = await client.auth.signInWithPassword({ email, password });
       if (error || !data.user) {
         setNotice(error?.message ?? 'Sign-in failed.');
@@ -480,9 +497,9 @@ export default function AdminPage() {
 
   async function handleSignOut() {
     clearAdminSession();
-    if (IS_CONFIGURED && AUTH_URL && AUTH_KEY) {
+    const client = getSupabaseClient();
+    if (client) {
       try {
-        const client = createClient(AUTH_URL, AUTH_KEY);
         await client.auth.signOut();
       } catch {
         // ignore network error on sign-out
