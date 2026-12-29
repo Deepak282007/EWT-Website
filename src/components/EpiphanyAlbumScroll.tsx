@@ -1,7 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import gsap from 'gsap';
 import { ScrollTrigger } from 'gsap/ScrollTrigger';
-import { useMobileRibbon3D } from '@/hooks/useMobileRibbon';
 import { resolveAssetUrl } from '@/lib/utils';
 
 gsap.registerPlugin(ScrollTrigger);
@@ -180,7 +179,9 @@ export function EpiphanyAlbumScroll({
   const pinRef = useRef<HTMLDivElement>(null);
   const railRef = useRef<HTMLDivElement>(null);
   const mobileWrapRef = useRef<HTMLDivElement>(null);
+  const mobilePrintsPinRef = useRef<HTMLDivElement>(null);
   const mobileStripRef = useRef<HTMLDivElement>(null);
+  const mobilePrintsBarRef = useRef<HTMLSpanElement>(null);
   const triggerRef = useRef<ScrollTrigger | null>(null);
   const progressBarRef = useRef<HTMLSpanElement>(null);
   const progressPctRef = useRef<HTMLSpanElement>(null);
@@ -190,21 +191,6 @@ export function EpiphanyAlbumScroll({
   const [isDesktop, setIsDesktop] = useState(() =>
     typeof window !== 'undefined' ? window.matchMedia('(min-width: 1024px)').matches : true,
   );
-
-  // Real 3D swipe-wave perspective carousel for the mobile field prints strip
-  useMobileRibbon3D(mobileStripRef, {
-    itemSelector: '[data-m-print-slot]',
-    arcY: 16,
-    depthZ: 30,
-    tiltY: 14,
-    tiltZ: 3.5,
-    centerScale: 0.05,
-    maxWidth: 1024,
-    enabled: !isDesktop,
-    autoScrollSpeed: 40,
-    pauseAtEdgeMs: 900,
-    resumeIdleMs: 2200,
-  });
 
   useEffect(() => {
     const mq = window.matchMedia('(min-width: 1024px)');
@@ -314,6 +300,46 @@ export function EpiphanyAlbumScroll({
             },
           },
         );
+
+        // Mobile pinned vertical-to-horizontal scroll through all field prints (matches Even Sem Storyline)
+        const pPin = mobilePrintsPinRef.current;
+        const pStrip = mobileStripRef.current;
+        if (pPin && pStrip) {
+          const slots = gsap.utils.toArray<HTMLElement>('[data-m-print-slot]', pStrip);
+          const getDist = () => Math.max(0, pStrip.scrollWidth - window.innerWidth + 44);
+
+          const driftPrints = () => {
+            const half = window.innerWidth / 2;
+            slots.forEach((slot) => {
+              const r = slot.getBoundingClientRect();
+              const norm = Math.max(-1.4, Math.min(1.4, (r.left + r.width / 2 - half) / half));
+              const abs = Math.abs(norm);
+              slot.style.transform = `perspective(900px) translate3d(0, ${(abs * abs * 12).toFixed(1)}px, ${(-abs * 24 + 12).toFixed(1)}px) rotateY(${(-norm * 11).toFixed(2)}deg) rotateZ(${(norm * 2.8).toFixed(2)}deg) scale(${(1 + 0.04 * Math.max(0, 1 - abs)).toFixed(3)})`;
+            });
+          };
+
+          driftPrints();
+          gsap.to(pStrip, {
+            x: () => -getDist(),
+            ease: 'none',
+            scrollTrigger: {
+              trigger: pPin,
+              start: 'top top',
+              end: () => `+=${Math.max(960, getDist())}`,
+              scrub: 0.78,
+              pin: true,
+              anticipatePin: 1,
+              invalidateOnRefresh: true,
+              onUpdate: (self) => {
+                driftPrints();
+                if (mobilePrintsBarRef.current) {
+                  mobilePrintsBarRef.current.style.transform = `scaleX(${Math.max(0.08, self.progress).toFixed(3)})`;
+                }
+              },
+              onRefresh: driftPrints,
+            },
+          });
+        }
       }, mWrap);
       return () => ctx.revert();
     }
@@ -763,7 +789,7 @@ export function EpiphanyAlbumScroll({
 
       {/* MOBILE / TABLET: Dark studio vertical scrapbook flow with 3D parallax & swipe-wave */}
       {!isDesktop && (
-      <div ref={mobileWrapRef} className="relative overflow-hidden px-5 pb-12 pt-[96px] sm:px-8 sm:pb-14 sm:pt-[108px]">
+      <div ref={mobileWrapRef} className="relative overflow-x-clip px-5 pb-12 pt-[96px] sm:px-8 sm:pb-14 sm:pt-[108px]">
         <div
           aria-hidden="true"
           data-m-sky-wash
@@ -841,49 +867,71 @@ export function EpiphanyAlbumScroll({
             </div>
           </div>
 
-          <div data-m-draw className="mt-8 flex items-center justify-between gap-3">
-            <p className="font-hand -rotate-1 text-[21px] text-[#ECE6D8]/85">
-              Edited by {editor} · 100% student documented
+          <div
+            ref={mobilePrintsPinRef}
+            className="-mx-5 mt-8 flex min-h-svh flex-col justify-center overflow-x-clip px-5 pb-6 pt-[78px] sm:-mx-8 sm:px-8"
+          >
+            <div data-m-draw className="flex items-center justify-between gap-3">
+              <p className="font-hand -rotate-1 text-[21px] text-[#ECE6D8]/85">
+                Edited by {editor} · 100% student documented
+              </p>
+              <CurvedArrow className="h-8 w-11 shrink-0 text-[#FF4D1F]" />
+            </div>
+            <p className="mt-3 font-album text-[22px] leading-[1.3] text-[#ECE6D8]">
+              Fifty printed pages{' '}
+              <span data-m-ink-reveal>
+                holding weekend schools, lobby stalls, street plays, and portraits
+              </span>{' '}
+              <span className="text-[#8E887C]">
+                from our odd semester at TCET.
+              </span>
             </p>
-            <CurvedArrow className="h-8 w-11 shrink-0 text-[#FF4D1F]" />
-          </div>
-          <p className="mt-3 font-album text-[22px] leading-[1.3] text-[#ECE6D8]">
-            Fifty printed pages{' '}
-            <span data-m-ink-reveal>
-              holding weekend schools, lobby stalls, street plays, and portraits
-            </span>{' '}
-            <span className="text-[#8E887C]">
-              from our odd semester at TCET.
-            </span>
-          </p>
 
-          <div className="rail-3d -mx-5 mt-8 sm:-mx-8">
-            <div
-              ref={mobileStripRef}
-              className="rail-3d-track no-scrollbar flex snap-x snap-mandatory gap-4 overflow-x-auto px-5 pb-6 pt-3 sm:px-8"
-            >
-              {[
-                { src: '/images/p35_x2858.webp', alt: 'Matrubhumi School students', label: 'Weekend schools', page: 35 },
-                { src: '/images/p37_x2873.webp', alt: 'Seva Vivek rakhi stall', label: 'Rakhi stall', page: 37 },
-                { src: '/images/p41_x2896.webp', alt: 'Bhajan Sandhya at Gateway of India', label: 'Gateway of India', page: 41 },
-                { src: '/images/drive/swachhata-group-wide.webp', alt: 'Swachhata Pakhwada cleanliness drive group', label: 'Swachhata drive', page: 38 },
-                { src: '/images/drive/diwali-group-wide.webp', alt: 'TCET-EWT festive celebration group', label: 'Campus drives', page: 31 },
-              ].map((item) => (
-                <div key={item.src} data-m-print-slot className="w-[228px] shrink-0 snap-center will-change-transform">
-                  <p className="mb-2 text-center font-hand text-[19px] text-[#ECE6D8]/85">{item.label}</p>
-                  <div className={item.page === 41 || item.src.includes('/drive/') ? 'aspect-[3/2] w-full' : 'aspect-[4/5] w-full'}>
-                    <PrintCard
-                      src={item.src}
-                      alt={item.alt}
-                      caption={item.label}
-                      pageNum={item.page}
-                      onJumpToPage={onJumpToPage}
-                      className="h-full w-full"
-                      imgClass={item.page === 41 || item.src.includes('/drive/') ? 'object-cover object-center' : 'object-cover object-[50%_18%]'}
-                    />
+            <div className="mt-8 overflow-visible">
+              <div
+                ref={mobileStripRef}
+                className="flex w-max gap-5 pb-5 pt-3 pr-10 will-change-transform"
+              >
+                {[
+                  { src: '/images/p35_x2858.webp', alt: 'Matrubhumi School students', label: 'Weekend schools', page: 35 },
+                  { src: '/images/p37_x2873.webp', alt: 'Seva Vivek rakhi stall', label: 'Rakhi stall', page: 37 },
+                  { src: '/images/p41_x2896.webp', alt: 'Bhajan Sandhya at Gateway of India', label: 'Gateway of India', page: 41 },
+                  { src: '/images/drive/swachhata-group-wide.webp', alt: 'Swachhata Pakhwada cleanliness drive group', label: 'Swachhata drive', page: 38 },
+                  { src: '/images/drive/diwali-group-wide.webp', alt: 'TCET-EWT festive celebration group', label: 'Campus drives', page: 31 },
+                ].map((item) => (
+                  <div key={item.src} data-m-print-slot className="w-[232px] shrink-0 will-change-transform">
+                    <p className="mb-2 text-center font-hand text-[19px] text-[#ECE6D8]/85">{item.label}</p>
+                    <div className={item.page === 41 || item.src.includes('/drive/') ? 'aspect-[3/2] w-full' : 'aspect-[4/5] w-full'}>
+                      <PrintCard
+                        src={item.src}
+                        alt={item.alt}
+                        caption={item.label}
+                        pageNum={item.page}
+                        onJumpToPage={onJumpToPage}
+                        className="h-full w-full"
+                        imgClass={item.page === 41 || item.src.includes('/drive/') ? 'object-cover object-center' : 'object-cover object-[50%_18%]'}
+                      />
+                    </div>
                   </div>
-                </div>
-              ))}
+                ))}
+              </div>
+            </div>
+
+            {/* Hairline scroll progress bar matching Even Sem Storyline */}
+            <div className="mt-4 flex items-center gap-3">
+              <span className="shrink-0 font-mono-label text-[11px] uppercase tracking-[0.08em] text-[#A7A194]">
+                Field prints
+              </span>
+              <div className="relative h-[2px] flex-1 overflow-hidden rounded-full bg-[#ECE6D8]/16">
+                <span
+                  ref={mobilePrintsBarRef}
+                  className="block h-full w-full origin-left bg-[#FF4D1F]"
+                  style={{ transform: 'scaleX(0.08)' }}
+                />
+              </div>
+              <span className="shrink-0 font-mono-label text-[11px] uppercase tracking-[0.08em] text-[#FF4D1F]">
+                Scroll →
+              </span>
             </div>
           </div>
         </div>

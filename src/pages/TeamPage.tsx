@@ -10,7 +10,6 @@ import {
   type WorkingContributor,
 } from '@/data/teamMedia';
 import { usePageMeta } from '@/hooks/usePageMeta';
-import { useMobileRibbon3D } from '@/hooks/useMobileRibbon';
 import { DomainDeck } from '@/components/DomainDeck';
 import { useSnapshot } from '@/hooks/useSnapshot';
 import { SourceChip } from '@/components/SourceChip';
@@ -121,24 +120,9 @@ export default function TeamPage() {
   const weekWrapRef = useRef<HTMLElement>(null);
   const weekTrackRef = useRef<HTMLDivElement>(null);
   const memberScrollRef = useRef<HTMLDivElement>(null);
+  const memberBarRef = useRef<HTMLSpanElement>(null);
   const [expandedSlug, setExpandedSlug] = useState<string | null>(null);
   const [contribFilter, setContribFilter] = useState<'All' | WorkingContributor['kind']>('All');
-
-  // Mobile 3D perspective carousel + clipped drifting role words + single touch-yielding auto-scroll loop
-  useMobileRibbon3D(memberScrollRef, {
-    itemSelector: '.kf-member-card',
-    parallaxSelector: '.kf-member-outline',
-    parallaxPx: 8,
-    arcY: 18,
-    depthZ: 56,
-    tiltY: 18,
-    tiltZ: 3.4,
-    centerScale: 0.055,
-    maxWidth: 1024,
-    autoScrollSpeed: 42,
-    pauseAtEdgeMs: 900,
-    resumeIdleMs: 2200,
-  });
 
   const handleDomainDossierChange = useCallback(() => {
     window.setTimeout(() => {
@@ -235,6 +219,85 @@ export default function TeamPage() {
         },
       });
 
+      // Shared pinned horizontal rail for 10 Core Members (desktop AND mobile!)
+      // with real 3D cylindrical ribbon + clipped outline parallax matching Even Sem Storyline.
+      const wrap = weekWrapRef.current;
+      const track = weekTrackRef.current;
+      if (wrap && track) {
+        const isDesktopView = window.innerWidth >= 1024;
+        const cards = gsap.utils.toArray<HTMLElement>('.kf-member-card', track);
+        const labels = cards.map((card) =>
+          card.querySelector<HTMLElement>('.kf-member-outline'),
+        );
+        let cachedCenters: number[] = [];
+        let cachedHalf = window.innerWidth / 2;
+        let cachedTrackLeft = 0;
+
+        const measureCards = () => {
+          cachedHalf = window.innerWidth / 2;
+          const tr = track.getBoundingClientRect();
+          const currentX = Number(gsap.getProperty(track, 'x')) || 0;
+          cachedTrackLeft = tr.left - currentX;
+          cachedCenters = cards.map((card) => card.offsetLeft + card.offsetWidth / 2);
+        };
+
+        const getDistance = () =>
+          Math.max(0, track.scrollWidth - window.innerWidth + (isDesktopView ? 88 : 48));
+
+        const drift3D = () => {
+          const currentX = Number(gsap.getProperty(track, 'x')) || 0;
+          const baseLeft = cachedTrackLeft + currentX;
+          for (let i = 0; i < cards.length; i += 1) {
+            const card = cards[i];
+            const center = baseLeft + (cachedCenters[i] ?? 0);
+            const norm = Math.max(-1.4, Math.min(1.4, (center - cachedHalf) / cachedHalf));
+            const abs = Math.abs(norm);
+            const scale = 1 + (isDesktopView ? 0.065 : 0.045) * Math.max(0, 1 - abs * 1.1);
+            const ry = -norm * (isDesktopView ? 14 : 11);
+            const rx = -abs * 2.5;
+            const rz = norm * 2.2;
+            const z = -abs * abs * (isDesktopView ? 64 : 42) + (isDesktopView ? 34 : 20);
+            const y = abs * abs * (isDesktopView ? 14 : 10);
+
+            card.style.transform = `translate3d(0, ${y.toFixed(1)}px, ${z.toFixed(1)}px) rotateY(${ry.toFixed(2)}deg) rotateX(${rx.toFixed(2)}deg) rotateZ(${rz.toFixed(2)}deg) scale(${scale.toFixed(3)})`;
+            const nextZ = String(Math.round(100 - abs * 40));
+            if (card.style.zIndex !== nextZ) card.style.zIndex = nextZ;
+
+            const label = labels[i];
+            if (label) {
+              label.style.transform = `translate3d(${(norm * -8).toFixed(1)}px, 0, 0)`;
+            }
+          }
+        };
+
+        measureCards();
+        gsap.to(track, {
+          x: () => -getDistance(),
+          ease: 'none',
+          scrollTrigger: {
+            trigger: wrap,
+            start: 'top top',
+            end: () => `+=${Math.max(isDesktopView ? 1200 : 1400, getDistance())}`,
+            scrub: isDesktopView ? 0.75 : 0.78,
+            pin: true,
+            anticipatePin: 1,
+            refreshPriority: 10,
+            invalidateOnRefresh: true,
+            onUpdate: (self) => {
+              drift3D();
+              if (memberBarRef.current) {
+                memberBarRef.current.style.transform = `scaleX(${Math.max(0.06, self.progress).toFixed(3)})`;
+              }
+            },
+            onRefresh: () => {
+              measureCards();
+              drift3D();
+            },
+          },
+        });
+        drift3D();
+      }
+
       // Desktop scroll scenes
       const mm = gsap.matchMedia();
       mm.add('(min-width: 1024px)', () => {
@@ -266,75 +329,6 @@ export default function TeamPage() {
             },
           );
         });
-
-        // 3. Pinned horizontal rail for 10 Core Members with real 3D cylindrical ribbon + clipped outline parallax
-        const wrap = weekWrapRef.current;
-        const track = weekTrackRef.current;
-        if (wrap && track) {
-          const cards = gsap.utils.toArray<HTMLElement>('.kf-member-card', track);
-          const labels = cards.map((card) =>
-            card.querySelector<HTMLElement>('.kf-member-outline'),
-          );
-          let cachedCenters: number[] = [];
-          let cachedHalf = window.innerWidth / 2;
-          let cachedTrackLeft = 0;
-
-          const measureCards = () => {
-            cachedHalf = window.innerWidth / 2;
-            const tr = track.getBoundingClientRect();
-            const currentX = Number(gsap.getProperty(track, 'x')) || 0;
-            cachedTrackLeft = tr.left - currentX;
-            cachedCenters = cards.map((card) => card.offsetLeft + card.offsetWidth / 2);
-          };
-
-          const getDistance = () => Math.max(0, track.scrollWidth - window.innerWidth + 88);
-
-          const drift3D = () => {
-            const currentX = Number(gsap.getProperty(track, 'x')) || 0;
-            const baseLeft = cachedTrackLeft + currentX;
-            for (let i = 0; i < cards.length; i += 1) {
-              const card = cards[i];
-              const center = baseLeft + (cachedCenters[i] ?? 0);
-              const norm = Math.max(-1.4, Math.min(1.4, (center - cachedHalf) / cachedHalf));
-              const abs = Math.abs(norm);
-              const scale = 1 + 0.065 * Math.max(0, 1 - abs * 1.1);
-              const ry = -norm * 14;
-              const rx = -abs * 2.5;
-              const rz = norm * 2.2;
-              const z = -abs * abs * 64 + 34;
-              const y = abs * abs * 14;
-
-              card.style.transform = `translate3d(0, ${y.toFixed(1)}px, ${z.toFixed(1)}px) rotateY(${ry.toFixed(2)}deg) rotateX(${rx.toFixed(2)}deg) rotateZ(${rz.toFixed(2)}deg) scale(${scale.toFixed(3)})`;
-              const nextZ = String(Math.round(100 - abs * 40));
-              if (card.style.zIndex !== nextZ) card.style.zIndex = nextZ;
-
-              const label = labels[i];
-              if (label) {
-                label.style.transform = `translate3d(${(norm * -8).toFixed(1)}px, 0, 0)`;
-              }
-            }
-          };
-
-          measureCards();
-          gsap.to(track, {
-            x: () => -getDistance(),
-            ease: 'none',
-            scrollTrigger: {
-              trigger: wrap,
-              start: 'top top',
-              end: () => `+=${Math.max(1200, getDistance())}`,
-              scrub: 0.75,
-              pin: true,
-              invalidateOnRefresh: true,
-              onUpdate: drift3D,
-              onRefresh: () => {
-                measureCards();
-                drift3D();
-              },
-            },
-          });
-          drift3D();
-        }
 
         // 4. Faculty split outward-to-home names + 3D perspective portrait turn (zero overlap ever!)
         gsap.utils.toArray<HTMLElement>('.kf-coach-row').forEach((row, i) => {
@@ -531,6 +525,9 @@ export default function TeamPage() {
         );
       });
     }, rootRef);
+
+    ScrollTrigger.sort();
+    ScrollTrigger.refresh();
 
     return () => ctx.revert();
   }, []);
@@ -756,38 +753,38 @@ export default function TeamPage() {
         </div>
       </section>
 
-      {/* 2B. CORE MEMBERS — 3D PERSPECTIVE PINNED RAIL + MOBILE AUTO-SCROLL */}
+      {/* 2B. CORE MEMBERS — 3D PERSPECTIVE PINNED HORIZONTAL SCROLL (DESKTOP & MOBILE) */}
       <section
         id="core-members"
         ref={weekWrapRef}
         aria-labelledby="members-heading"
-        className="scroll-mt-24 w-full overflow-hidden bg-[#141414] py-14 text-[#ECE6D8] lg:flex lg:min-h-svh lg:flex-col lg:justify-center lg:pb-8 lg:pt-[82px]"
+        className="scroll-mt-24 flex min-h-svh w-full flex-col justify-center overflow-hidden bg-[#141414] pb-4 pt-[72px] text-[#ECE6D8] lg:pb-8 lg:pt-[82px]"
       >
         <div className="spread">
-          <div className="grid gap-6 lg:grid-cols-12 lg:items-end">
+          <div className="grid gap-2 lg:grid-cols-12 lg:items-end lg:gap-6">
             <div className="lg:col-span-7">
               <h2
                 id="members-heading"
-                className="font-kf text-[clamp(2.5rem,5.6vw,4.6rem)] leading-[0.9] text-[#ECE6D8]"
+                className="font-kf text-[clamp(2rem,5.6vw,4.6rem)] leading-[0.9] text-[#ECE6D8]"
               >
                 Core
                 <br />
                 members
               </h2>
             </div>
-            <p className="max-w-[38ch] text-[16px] leading-relaxed text-[#A7A194] lg:col-span-5 lg:justify-self-end">
-              Deputy heads and portfolio leads running records, visuals, partnerships, tech, culture, and logistics. Scroll or swipe to glide in 3D across the roster.
+            <p className="max-w-[38ch] text-[13.5px] leading-snug text-[#A7A194] lg:col-span-5 lg:justify-self-end lg:text-[16px] lg:leading-relaxed">
+              Deputy heads and portfolio leads running records, visuals, partnerships, tech, culture, and logistics. Scroll to glide across the roster.
             </p>
           </div>
         </div>
 
         <div
           ref={memberScrollRef}
-          className="kf-stage-3d rail-3d no-scrollbar mt-6 overflow-x-auto px-5 pb-10 pt-2 lg:mt-5 lg:overflow-visible lg:px-11 lg:pb-6 lg:pt-2"
+          className="kf-stage-3d rail-3d no-scrollbar mt-2 overflow-visible px-5 pb-3 pt-1 lg:mt-5 lg:px-11 lg:pb-6 lg:pt-2"
         >
           <div
             ref={weekTrackRef}
-            className="kf-preserve-3d rail-3d-track flex snap-x snap-mandatory gap-7 lg:w-max lg:snap-none lg:gap-14 lg:pr-28 will-change-transform"
+            className="kf-preserve-3d rail-3d-track flex w-max gap-6 pr-16 lg:gap-14 lg:pr-28 will-change-transform"
           >
             {CORE_MEMBERS.map((member, idx) => {
               const isEven = idx % 2 === 1;
@@ -796,7 +793,7 @@ export default function TeamPage() {
               return (
                 <article
                   key={member.slug}
-                  className="kf-member-card kf-preserve-3d relative grid w-[268px] shrink-0 snap-center content-start gap-2 sm:w-[284px] lg:w-[290px] will-change-transform"
+                  className="kf-member-card kf-preserve-3d relative grid w-[240px] shrink-0 snap-center content-start gap-1.5 sm:w-[276px] lg:w-[290px] lg:gap-2 will-change-transform"
                 >
                   <div className="relative flex min-h-[60px] w-full flex-col items-center justify-end gap-1 overflow-x-clip px-2 pb-0.5 pt-1 sm:min-h-[66px] lg:min-h-[68px]">
                     <span
@@ -876,6 +873,23 @@ export default function TeamPage() {
               );
             })}
           </div>
+        </div>
+
+        {/* Hairline scroll progress bar matching Even Sem Storyline */}
+        <div className="spread mt-2 flex items-center gap-3">
+          <span className="shrink-0 font-mono-label text-[11px] uppercase tracking-[0.08em] text-[#A7A194]">
+            01 - {String(CORE_MEMBERS.length).padStart(2, '0')}
+          </span>
+          <div className="relative h-[2px] flex-1 overflow-hidden rounded-full bg-[#ECE6D8]/16">
+            <span
+              ref={memberBarRef}
+              className="block h-full w-full origin-left bg-[#FF4D1F]"
+              style={{ transform: 'scaleX(0.06)' }}
+            />
+          </div>
+          <span className="shrink-0 font-mono-label text-[11px] uppercase tracking-[0.08em] text-[#FF4D1F]">
+            Scroll →
+          </span>
         </div>
 
       </section>

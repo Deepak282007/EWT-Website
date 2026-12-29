@@ -10,7 +10,6 @@ import {
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog';
-import { useMobileAutoScroll } from '@/hooks/useMobileRibbon';
 
 gsap.registerPlugin(ScrollTrigger);
 
@@ -228,14 +227,7 @@ export function OkoroFieldRoll({ onJumpToPage }: OkoroFieldRollProps) {
   const [hoveredIndex, setHoveredIndex] = useState<number | null>(null);
   const [lightboxIdx, setLightboxIdx] = useState<number | null>(null);
   const [mumbaiTime, setMumbaiTime] = useState('');
-
-  useMobileAutoScroll(railRef, {
-    maxWidth: 1024,
-    speedPxPerSec: 42,
-    pauseAtEdgeMs: 900,
-    resumeIdleMs: 2200,
-    enabled: lightboxIdx === null,
-  });
+  const progressBarRef = useRef<HTMLSpanElement>(null);
 
   useEffect(() => {
     const updateClock = () => {
@@ -277,7 +269,7 @@ export function OkoroFieldRoll({ onJumpToPage }: OkoroFieldRollProps) {
     return () => io.disconnect();
   }, []);
 
-  // Desktop: pin the section and translate the filmstrip horizontally with vertical mouse scroll
+  // Pin the section and translate the filmstrip horizontally with vertical scroll on desktop AND mobile
   // so visitors glide through every frame before continuing down to the flipbook reader.
   useEffect(() => {
     const reduce = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -286,41 +278,42 @@ export function OkoroFieldRoll({ onJumpToPage }: OkoroFieldRollProps) {
     if (reduce || !section || !track) return;
 
     const ctx = gsap.context(() => {
-      const mm = gsap.matchMedia();
-      mm.add('(min-width: 1024px)', () => {
-        const getDistance = () =>
-          Math.max(0, track.scrollWidth - window.innerWidth + 88);
+      const isDesktop = window.innerWidth >= 1024;
+      const getDistance = () =>
+        Math.max(0, track.scrollWidth - window.innerWidth + (isDesktop ? 88 : 48));
 
-        const tween = gsap.to(track, {
-          x: () => -getDistance(),
-          ease: 'none',
-          scrollTrigger: {
-            trigger: section,
-            start: 'top top',
-            end: () => `+=${Math.max(1400, getDistance())}`,
-            scrub: 0.65,
-            pin: true,
-            anticipatePin: 1,
-            invalidateOnRefresh: true,
-            onUpdate: (self) => {
-              const idx = Math.min(
-                FILM_FRAMES.length - 1,
-                Math.max(0, Math.round(self.progress * (FILM_FRAMES.length - 1))),
-              );
-              setActiveIndex(idx);
-              scrollBiasRef.current = self.progress * 6.5;
-              const vel = Math.abs(self.getVelocity()) / 120;
-              scrollVelRef.current = Math.min(36, Math.max(scrollVelRef.current, vel));
-            },
+      const tween = gsap.to(track, {
+        x: () => -getDistance(),
+        ease: 'none',
+        scrollTrigger: {
+          trigger: section,
+          start: 'top top',
+          end: () => `+=${Math.max(isDesktop ? 1400 : 1200, getDistance())}`,
+          scrub: isDesktop ? 0.65 : 0.78,
+          pin: true,
+          anticipatePin: 1,
+          invalidateOnRefresh: true,
+          onUpdate: (self) => {
+            const idx = Math.min(
+              FILM_FRAMES.length - 1,
+              Math.max(0, Math.round(self.progress * (FILM_FRAMES.length - 1))),
+            );
+            setActiveIndex(idx);
+            scrollBiasRef.current = self.progress * 6.5;
+            const vel = Math.abs(self.getVelocity()) / 120;
+            scrollVelRef.current = Math.min(36, Math.max(scrollVelRef.current, vel));
+            if (progressBarRef.current) {
+              progressBarRef.current.style.transform = `scaleX(${Math.max(0.06, self.progress).toFixed(3)})`;
+            }
           },
-        });
-
-        pinTriggerRef.current = tween.scrollTrigger ?? null;
-        return () => {
-          pinTriggerRef.current = null;
-          gsap.set(track, { clearProps: 'transform' });
-        };
+        },
       });
+
+      pinTriggerRef.current = tween.scrollTrigger ?? null;
+      return () => {
+        pinTriggerRef.current = null;
+        gsap.set(track, { clearProps: 'transform' });
+      };
     }, section);
 
     return () => {
@@ -595,10 +588,10 @@ export function OkoroFieldRoll({ onJumpToPage }: OkoroFieldRollProps) {
       ref={sectionRef}
       id="field-roll"
       aria-labelledby="field-roll-heading"
-      className="relative w-full overflow-x-clip bg-[#F4F4F2] text-[#111111] lg:flex lg:min-h-svh lg:flex-col lg:justify-center"
+      className="relative flex min-h-svh w-full flex-col justify-center overflow-x-clip bg-[#F4F4F2] pb-6 pt-[74px] text-[#111111] lg:pb-0 lg:pt-0"
     >
       {/* Top monochrome masthead with stacked letter reveal + split-flap section nav */}
-      <div className="spread pt-10 sm:pt-12 lg:pt-10">
+      <div className="spread pt-2 sm:pt-4 lg:pt-10">
         <div className="grid gap-6 md:grid-cols-12 md:items-start">
           <div className="md:col-span-7">
             <h2
@@ -656,13 +649,13 @@ export function OkoroFieldRoll({ onJumpToPage }: OkoroFieldRollProps) {
           onPointerLeave={onPointerEnd}
           onClickCapture={onClickCapture}
           style={{ transformStyle: 'preserve-3d' }}
-          className="no-scrollbar overscroll-x-contain overflow-x-auto px-6 py-12 select-none snap-x snap-mandatory cursor-grab active:cursor-grabbing data-[dragging=true]:snap-none data-[dragging=true]:scroll-auto sm:px-10 sm:py-10 lg:cursor-default lg:snap-none lg:overflow-visible lg:px-11 lg:py-8"
+          className="no-scrollbar overflow-visible px-6 py-8 select-none sm:px-10 sm:py-9 lg:px-11 lg:py-8"
           aria-label="35mm contact filmstrip of Epiphany Vol. 8.1 photographs"
         >
           <div
             ref={trackRef}
             style={{ transformStyle: 'preserve-3d' }}
-            className="flex w-max items-stretch lg:pr-24 will-change-transform"
+            className="flex w-max items-stretch pr-16 lg:pr-24 will-change-transform"
           >
           {FILM_FRAMES.map((frame, idx) => {
             const isSelected = idx === activeIndex;
@@ -803,6 +796,23 @@ export function OkoroFieldRoll({ onJumpToPage }: OkoroFieldRollProps) {
               {activeFrame.meta}, {activeFrame.year} · p.{activeFrame.page}
             </p>
           </div>
+        </div>
+
+        {/* Hairline scroll progress bar matching Even Sem Storyline */}
+        <div className="spread mt-3 flex items-center gap-3">
+          <span className="shrink-0 font-mono-label text-[11px] uppercase tracking-[0.08em] text-[#666660]">
+            01 - {String(FILM_FRAMES.length).padStart(2, '0')}
+          </span>
+          <div className="relative h-[2px] flex-1 overflow-hidden rounded-full bg-[#111111]/12">
+            <span
+              ref={progressBarRef}
+              className="block h-full w-full origin-left bg-[#F26B45]"
+              style={{ transform: 'scaleX(0.06)' }}
+            />
+          </div>
+          <span className="shrink-0 font-mono-label text-[11px] uppercase tracking-[0.08em] text-[#111111]">
+            Scroll →
+          </span>
         </div>
       </div>
 

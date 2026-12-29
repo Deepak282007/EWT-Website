@@ -8,24 +8,26 @@
 } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { AnimatePresence, motion, useDragControls, useReducedMotion } from 'motion/react';
+import gsap from 'gsap';
+import { ScrollTrigger } from 'gsap/ScrollTrigger';
 import {
   ArrowUpRight,
   Check,
   ChevronLeft,
   ChevronRight,
   Link2,
-  Maximize2,
-  Pause,
-  Play,
   Plus,
   X,
   ZoomIn,
 } from 'lucide-react';
 import { type DomainPerson, type DomainProfile } from '@/data/teamMedia';
 import { useSiteContent } from '@/lib/cms-store';
-import { useMobileAutoScroll } from '@/hooks/useMobileRibbon';
 import { SourceChip } from '@/components/SourceChip';
 import { cn } from '@/lib/utils';
+
+if (typeof window !== 'undefined') {
+  gsap.registerPlugin(ScrollTrigger);
+}
 
 const CARD_TONES: Record<
   DomainProfile['tone'],
@@ -150,37 +152,19 @@ export function DomainDeck({
 
   const sectionRef = useRef<HTMLElement>(null);
   const railRef = useRef<HTMLDivElement>(null);
+  const pinTriggerRef = useRef<ScrollTrigger | null>(null);
+  const mobileBarRef = useRef<HTMLSpanElement>(null);
   const cardRefs = useRef<Array<HTMLButtonElement | null>>([]);
   const pillRefs = useRef<Array<HTMLButtonElement | null>>([]);
   const didInitDeepLink = useRef(false);
-  const didAutoOpenTour = useRef(false);
-  const ignoreScrollSyncUntilRef = useRef(0);
 
   const [activeIndex, setActiveIndex] = useState(0);
   const [expandedId, setExpandedId] = useState<string | null>(null);
-  const [showcaseOpen, setShowcaseOpen] = useState(false);
-  const [autoTourPlaying, setAutoTourPlaying] = useState(true);
-  const [tourHovered, setTourHovered] = useState(false);
-  const [tourTick, setTourTick] = useState(0);
-  const [inView, setInView] = useState(false);
   const [lightboxOpen, setLightboxOpen] = useState(false);
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [originOffset, setOriginOffset] = useState<{ x: number; y: number }>({ x: 0, y: 40 });
   const [slideDir, setSlideDir] = useState<-1 | 1>(1);
   const activeIndexRef = useRef(0);
-  const pauseAutoScrollRef = useRef<((durationMs?: number) => void) | null>(null);
-
-  const TOUR_INTERVAL_MS = 4200;
-
-  // Smooth touch-yielding auto-scroll on mobile/tablet when both inline showcase & modal are closed
-  useMobileAutoScroll(railRef, {
-    maxWidth: 1024,
-    speedPxPerSec: 40,
-    pauseAtEdgeMs: 950,
-    resumeIdleMs: 2200,
-    enabled: !showcaseOpen && !expandedId && !lightboxOpen,
-    pauseRef: pauseAutoScrollRef,
-  });
 
   // Desktop click-and-drag state (with movement threshold so drags never trigger click-to-open)
   const dragState = useRef<{
@@ -252,7 +236,7 @@ export function DomainDeck({
       }
     });
 
-    if (closestIdx !== activeIndexRef.current && Date.now() >= ignoreScrollSyncUntilRef.current) {
+    if (closestIdx !== activeIndexRef.current) {
       activeIndexRef.current = closestIdx;
       setActiveIndex(closestIdx);
     }
@@ -290,10 +274,14 @@ export function DomainDeck({
       const card = cardRefs.current[clamped];
       if (!rail || !card) return;
 
-      // Always pause mobile auto-scroll when pills, arrows, keyboard, or clicks navigate the deck
-      if (!instant) {
-        pauseAutoScrollRef.current?.(4500);
-        ignoreScrollSyncUntilRef.current = Date.now() + 720;
+      const st = pinTriggerRef.current;
+      if (st && !expandedId && TEAM_DOMAINS.length > 1) {
+        const ratio = clamped / (TEAM_DOMAINS.length - 1);
+        window.scrollTo({
+          top: st.start + ratio * (st.end - st.start),
+          behavior: instant || prefersReduced ? 'auto' : 'smooth',
+        });
+        return;
       }
 
       const targetLeft = card.offsetLeft - (rail.clientWidth - card.offsetWidth) / 2;
@@ -302,8 +290,50 @@ export function DomainDeck({
         behavior: instant || prefersReduced ? 'auto' : 'smooth',
       });
     },
-    [prefersReduced, TEAM_DOMAINS.length],
+    [prefersReduced, TEAM_DOMAINS.length, expandedId],
   );
+
+  // Mobile & tablet: pin #domains and scrub the 3D coverflow sideways as the user scrolls down
+  useEffect(() => {
+    const section = sectionRef.current;
+    const rail = railRef.current;
+    if (prefersReduced || !section || !rail) return;
+
+    const ctx = gsap.context(() => {
+      const mm = gsap.matchMedia();
+      mm.add('(max-width: 1023px)', () => {
+        const getMaxLeft = () => Math.max(0, rail.scrollWidth - rail.clientWidth);
+        const proxy = { left: 0 };
+
+        const st = ScrollTrigger.create({
+          trigger: section,
+          start: 'top top',
+          end: () => `+=${Math.max(1200, getMaxLeft())}`,
+          pin: true,
+          scrub: 0.72,
+          anticipatePin: 1,
+          refreshPriority: 1,
+          invalidateOnRefresh: true,
+          onUpdate: (self) => {
+            const maxLeft = getMaxLeft();
+            proxy.left = self.progress * maxLeft;
+            rail.scrollLeft = proxy.left;
+            if (mobileBarRef.current) {
+              mobileBarRef.current.style.transform = `scaleX(${Math.max(0.08, self.progress).toFixed(3)})`;
+            }
+          },
+        });
+
+        pinTriggerRef.current = st;
+        return () => {
+          pinTriggerRef.current = null;
+          st.kill();
+        };
+      });
+    }, section);
+
+    return () => ctx.revert();
+  }, [prefersReduced, TEAM_DOMAINS.length]);
 
   // Support deep linking via /team?domain=cultural
   useEffect(() => {
@@ -396,7 +426,6 @@ export function DomainDeck({
       setSlideDir(diff < 0 ? -1 : 1);
       activeIndexRef.current = wrapped;
       setActiveIndex(wrapped);
-      setTourTick((t) => t + 1);
       setLightboxOpen(false);
       setExpandedId(TEAM_DOMAINS[wrapped].id);
       scrollToDomain(wrapped);
@@ -404,81 +433,10 @@ export function DomainDeck({
     [TEAM_DOMAINS, scrollToDomain],
   );
 
-  // Track section visibility so the domain lookbook auto-opens & cycles when scrolled into view
-  useEffect(() => {
-    const el = sectionRef.current;
-    if (!el || typeof IntersectionObserver === 'undefined') return;
-    let openTimer = 0;
-
-    const io = new IntersectionObserver(
-      (entries) => {
-        const entry = entries[0];
-        const visible = Boolean(entry?.isIntersecting);
-        setInView(visible);
-        if (visible && !didAutoOpenTour.current && !prefersReduced) {
-          didAutoOpenTour.current = true;
-          openTimer = window.setTimeout(() => {
-            setShowcaseOpen(true);
-            setTourTick((t) => t + 1);
-          }, 550);
-        }
-      },
-      { threshold: 0.2 },
-    );
-
-    io.observe(el);
-    return () => {
-      if (openTimer) window.clearTimeout(openTimer);
-      io.disconnect();
-    };
-  }, [prefersReduced]);
-
-  // Auto-advance through all 8 domains in sync (inline showcase AND full modal), scrolling the deck behind it
-  const tourActive =
-    !prefersReduced &&
-    autoTourPlaying &&
-    !lightboxOpen &&
-    !tourHovered &&
-    TEAM_DOMAINS.length > 1 &&
-    ((Boolean(expandedId)) || (showcaseOpen && inView));
-
-  useEffect(() => {
-    if (!tourActive) return;
-    const timer = window.setTimeout(() => {
-      const nextIdx = (activeIndexRef.current + 1) % TEAM_DOMAINS.length;
-      setSlideDir(1);
-      activeIndexRef.current = nextIdx;
-      setActiveIndex(nextIdx);
-      setTourTick((t) => t + 1);
-      scrollToDomain(nextIdx);
-      if (expandedId) {
-        setExpandedId(TEAM_DOMAINS[nextIdx].id);
-      }
-    }, TOUR_INTERVAL_MS);
-    return () => window.clearTimeout(timer);
-  }, [tourActive, tourTick, activeIndex, expandedId, TEAM_DOMAINS, scrollToDomain]);
-
   // Notify parent (e.g., to refresh ScrollTrigger measurements below the deck)
   useEffect(() => {
-    onDossierChange?.(expandedId ?? (showcaseOpen ? activeDomain.id : null));
-  }, [expandedId, showcaseOpen, activeDomain.id, onDossierChange]);
-
-  const navigateDomain = useCallback(
-    (index: number, openInModal = false) => {
-      const wrapped = (index + TEAM_DOMAINS.length) % TEAM_DOMAINS.length;
-      const diff = wrapped - activeIndexRef.current;
-      setSlideDir(diff < 0 ? -1 : 1);
-      activeIndexRef.current = wrapped;
-      setActiveIndex(wrapped);
-      setTourTick((t) => t + 1);
-      setLightboxOpen(false);
-      if (openInModal) {
-        setExpandedId(TEAM_DOMAINS[wrapped].id);
-      }
-      scrollToDomain(wrapped);
-    },
-    [TEAM_DOMAINS, scrollToDomain],
-  );
+    onDossierChange?.(expandedId);
+  }, [expandedId, onDossierChange]);
 
   const handleCardClick = (index: number, domain: DomainProfile) => {
     if (dragState.current.moved) {
@@ -508,7 +466,6 @@ export function DomainDeck({
       scrollToDomain(index);
     }
 
-    setTourTick((t) => t + 1);
     setLightboxOpen(false);
     setExpandedId(domain.id);
   };
@@ -584,25 +541,25 @@ export function DomainDeck({
       id="domains"
       ref={sectionRef}
       aria-labelledby="domains-heading"
-      className="scroll-mt-24 w-full overflow-x-clip border-y border-[#141414]/12 bg-[#ECE6D8] py-20 text-[#141414] lg:py-28"
+      className="scroll-mt-24 flex min-h-svh w-full flex-col justify-center overflow-x-clip border-y border-[#141414]/12 bg-[#ECE6D8] pb-5 pt-[74px] text-[#141414] lg:block lg:min-h-0 lg:py-28"
     >
       {/* Header */}
       <div className="spread">
-        <div className="grid gap-6 lg:grid-cols-12 lg:items-end">
+        <div className="grid gap-3 lg:grid-cols-12 lg:items-end lg:gap-6">
           <div className="lg:col-span-7">
-            <p className="font-mono-label text-[13px] font-medium text-[#B3401F]">
+            <p className="font-mono-label text-[12px] font-medium text-[#B3401F] lg:text-[13px]">
               08 Domains · Tap any card
             </p>
             <h2
               id="domains-heading"
-              className="mt-3 font-kf text-[clamp(2.5rem,5.6vw,4.6rem)] leading-[0.9] text-[#141414]"
+              className="mt-2 font-kf text-[clamp(2rem,5.6vw,4.6rem)] leading-[0.9] text-[#141414] lg:mt-3"
             >
               Chapter
               <br />
               domains
             </h2>
           </div>
-          <p className="max-w-[42ch] text-[16px] leading-relaxed text-[#5C5A55] lg:col-span-5 lg:justify-self-end">
+          <p className="max-w-[42ch] text-[14px] leading-snug text-[#5C5A55] lg:col-span-5 lg:justify-self-end lg:text-[16px] lg:leading-relaxed">
             Swipe or scroll through Sponsorship, Creative, Cultural, Documentation, Technical, Events, Editorial, and Social Media. Tap any domain card to open its head, deputy head, team photo, description, and events conducted.
           </p>
         </div>
@@ -611,7 +568,7 @@ export function DomainDeck({
         <div
           role="tablist"
           aria-label="Jump to domain"
-          className="no-scrollbar mt-10 flex items-center gap-2 overflow-x-auto pb-1"
+          className="no-scrollbar mt-4 flex items-center gap-2 overflow-x-auto pb-1 lg:mt-10"
         >
           {TEAM_DOMAINS.map((domain, idx) => {
             const isActive = idx === activeIndex;
@@ -624,7 +581,7 @@ export function DomainDeck({
                 type="button"
                 role="tab"
                 aria-selected={isActive}
-                onClick={() => navigateDomain(idx)}
+                onClick={() => scrollToDomain(idx)}
                 className={cn(
                   'inline-flex min-h-[40px] shrink-0 items-center gap-2 rounded-full border px-4 font-mono-label text-[12.5px] font-medium transition-colors duration-200 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#141414]',
                   isActive
@@ -644,7 +601,7 @@ export function DomainDeck({
 
       {/* Horizontal Scrollable 3D Domain Coverflow Deck */}
       <div
-        className="relative mt-8 lg:mt-10"
+        className="relative mt-3 lg:mt-10"
         onKeyDown={handleDeckKeyDown}
         role="region"
         aria-roledescription="carousel"
@@ -657,7 +614,7 @@ export function DomainDeck({
           onPointerUp={endPointerDrag}
           onPointerLeave={endPointerDrag}
           onPointerCancel={endPointerDrag}
-          className="kf-stage-3d no-scrollbar flex cursor-grab snap-x snap-mandatory items-center gap-4 overflow-x-auto px-[max(1.25rem,calc(50%-min(144px,39vw)))] py-8 active:cursor-grabbing sm:gap-6 sm:px-[calc(50%-160px)] lg:gap-8 lg:px-[calc(50%-178px)] lg:py-10"
+          className="kf-stage-3d no-scrollbar flex cursor-grab items-center gap-4 overflow-x-auto px-[max(1.25rem,calc(50%-min(126px,36vw)))] py-4 active:cursor-grabbing sm:gap-6 sm:px-[calc(50%-150px)] lg:snap-x lg:snap-mandatory lg:gap-8 lg:px-[calc(50%-178px)] lg:py-10"
           style={{ overscrollBehaviorX: 'contain', WebkitOverflowScrolling: 'touch' }}
         >
           {TEAM_DOMAINS.map((domain, idx) => {
@@ -677,7 +634,7 @@ export function DomainDeck({
                 aria-label={`Open ${domain.name} domain details: head, deputy head, team photo, description, and events.`}
                 onClick={() => handleCardClick(idx, domain)}
                 className={cn(
-                  'group relative flex aspect-[4/5] w-[min(288px,78vw)] shrink-0 snap-center flex-col justify-between overflow-hidden rounded-[22px] border p-5 text-left transition-shadow duration-300 will-change-transform focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-[#FF4D1F] sm:w-[320px] sm:p-6 lg:w-[356px] lg:p-7',
+                  'group relative flex aspect-[4/5] w-[min(252px,72vw)] shrink-0 snap-center flex-col justify-between overflow-hidden rounded-[22px] border p-5 text-left transition-shadow duration-300 will-change-transform focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-[#FF4D1F] sm:w-[300px] sm:p-6 lg:w-[356px] lg:p-7',
                   tone.surface,
                   tone.border,
                   isFront
@@ -753,362 +710,56 @@ export function DomainDeck({
           })}
         </div>
 
-        {/* Navigation Controls + Live Position + Auto-tour Controls */}
-        <div className="spread mt-2 flex flex-wrap items-center justify-between gap-3">
-          <div className="flex flex-wrap items-center gap-2.5 sm:gap-3">
+        {/* Navigation Controls + Live Position + Scroll Progress */}
+        <div className="spread mt-2 flex flex-wrap items-center justify-between gap-4">
+          <div className="flex items-center gap-3">
             <button
               type="button"
-              onClick={() => navigateDomain(activeIndex - 1)}
+              onClick={() => scrollToDomain(activeIndex - 1)}
+              disabled={activeIndex === 0}
               aria-label="Previous domain"
-              className="inline-flex h-11 w-11 items-center justify-center rounded-full border border-[#141414]/25 bg-[#F6F3EC] text-[#141414] transition-colors hover:border-[#141414] hover:bg-[#141414] hover:text-[#ECE6D8]"
+              className="inline-flex h-11 w-11 items-center justify-center rounded-full border border-[#141414]/25 bg-[#F6F3EC] text-[#141414] transition-colors hover:border-[#141414] hover:bg-[#141414] hover:text-[#ECE6D8] disabled:cursor-not-allowed disabled:opacity-35 disabled:hover:border-[#141414]/25 disabled:hover:bg-[#F6F3EC] disabled:hover:text-[#141414]"
             >
               <ChevronLeft className="h-5 w-5" strokeWidth={2} />
             </button>
 
             <button
               type="button"
-              onClick={() => navigateDomain(activeIndex + 1)}
+              onClick={() => scrollToDomain(activeIndex + 1)}
+              disabled={activeIndex === TEAM_DOMAINS.length - 1}
               aria-label="Next domain"
-              className="inline-flex h-11 w-11 items-center justify-center rounded-full border border-[#141414]/25 bg-[#F6F3EC] text-[#141414] transition-colors hover:border-[#141414] hover:bg-[#141414] hover:text-[#ECE6D8]"
+              className="inline-flex h-11 w-11 items-center justify-center rounded-full border border-[#141414]/25 bg-[#F6F3EC] text-[#141414] transition-colors hover:border-[#141414] hover:bg-[#141414] hover:text-[#ECE6D8] disabled:cursor-not-allowed disabled:opacity-35 disabled:hover:border-[#141414]/25 disabled:hover:bg-[#F6F3EC] disabled:hover:text-[#141414]"
             >
               <ChevronRight className="h-5 w-5" strokeWidth={2} />
             </button>
 
-            <button
-              type="button"
-              onClick={() => {
-                if (!showcaseOpen) {
-                  setShowcaseOpen(true);
-                  setAutoTourPlaying(true);
-                  setTourTick((t) => t + 1);
-                } else {
-                  setAutoTourPlaying((p) => !p);
-                  setTourTick((t) => t + 1);
-                }
-              }}
-              aria-label={showcaseOpen && autoTourPlaying ? 'Pause automatic domain tour' : 'Play automatic domain tour'}
-              className={cn(
-                'inline-flex min-h-[40px] items-center gap-1.5 rounded-full border px-3.5 font-mono-label text-[12px] font-semibold transition-colors',
-                showcaseOpen && autoTourPlaying
-                  ? 'border-[#141414] bg-[#141414] text-[#ECE6D8]'
-                  : 'border-[#141414]/25 bg-[#F6F3EC] text-[#141414] hover:border-[#FF4D1F]',
-              )}
-            >
-              {showcaseOpen && autoTourPlaying ? (
-                <>
-                  <Pause className="h-3.5 w-3.5 text-[#FF4D1F]" aria-hidden="true" />
-                  <span>Auto touring</span>
-                </>
-              ) : (
-                <>
-                  <Play className="h-3.5 w-3.5" aria-hidden="true" />
-                  <span>{showcaseOpen ? 'Resume tour' : 'Auto tour'}</span>
-                </>
-              )}
-            </button>
-
-            <p className="ml-0.5 font-mono-label text-[13px] text-[#5C5A55]">
+            <p className="ml-1 font-mono-label text-[13px] text-[#5C5A55]">
               <span className="font-semibold text-[#141414]">{activeDomain.number}</span> /{' '}
               {String(TEAM_DOMAINS.length).padStart(2, '0')} · {activeDomain.name}
             </p>
           </div>
 
-          <button
-            type="button"
-            onClick={() => {
-              setTourTick((t) => t + 1);
-              setExpandedId(activeDomain.id);
-            }}
-            className="inline-flex min-h-[38px] items-center gap-1.5 font-mono-label text-[12.5px] font-medium text-[#141414] underline decoration-[#FF4D1F]/70 underline-offset-4 transition-colors hover:text-[#B3401F]"
-          >
-            <Maximize2 className="h-3.5 w-3.5" aria-hidden="true" />
-            <span>Open full popup</span>
-          </button>
+          <p className="hidden font-mono-label text-[12.5px] text-[#5C5A55] lg:block">
+            Tap any domain card to open its popup details
+          </p>
         </div>
 
-        {/* Auto-opening Inline Domain Showcase Popup (cycles through all 8 domains in sync with the scrolling cards) */}
-        <AnimatePresence initial={false}>
-          {showcaseOpen && (
-            <motion.div
-              key="domain-auto-showcase"
-              initial={prefersReduced ? { opacity: 1 } : { opacity: 0, y: 20, scale: 0.985 }}
-              animate={{ opacity: 1, y: 0, scale: 1 }}
-              exit={prefersReduced ? { opacity: 0 } : { opacity: 0, y: 12, scale: 0.985 }}
-              transition={{ type: 'spring', stiffness: 280, damping: 28, mass: 0.85 }}
-              onMouseEnter={() => setTourHovered(true)}
-              onMouseLeave={() => setTourHovered(false)}
-              onTouchStart={() => setTourHovered(true)}
-              onTouchEnd={() => {
-                window.setTimeout(() => setTourHovered(false), 2600);
-              }}
-              className="spread mt-6"
-            >
-              <div
-                className={cn(
-                  'relative overflow-hidden rounded-[22px] border-2 bg-[#141414] text-[#ECE6D8] shadow-[0_24px_56px_rgba(20,20,20,0.22)] transition-colors duration-300',
-                  activeTone.dossierBorder,
-                )}
-              >
-                {/* Live progress bar showing time until next domain flip */}
-                <div aria-hidden="true" className="relative h-[3px] w-full bg-[#141414]/25">
-                  {tourActive && !expandedId ? (
-                    <motion.div
-                      key={`bar-${activeDomain.id}-${tourTick}`}
-                      initial={{ scaleX: 0 }}
-                      animate={{ scaleX: 1 }}
-                      transition={{ duration: TOUR_INTERVAL_MS / 1000, ease: 'linear' }}
-                      style={{ transformOrigin: '0% 50%' }}
-                      className="h-full w-full bg-[#FF4D1F]"
-                    />
-                  ) : (
-                    <div
-                      className="h-full bg-[#FF4D1F]/70 transition-all duration-300"
-                      style={{
-                        width: `${((activeIndex + 1) / Math.max(1, TEAM_DOMAINS.length)) * 100}%`,
-                      }}
-                    />
-                  )}
-                </div>
-
-                {/* Color-matched compact header strip */}
-                <div
-                  className={cn(
-                    'flex flex-wrap items-center justify-between gap-3 border-b px-4 py-3.5 transition-colors duration-200 sm:px-6 sm:py-4',
-                    activeDomain.tone === 'orange'
-                      ? 'border-[#141414]/15 bg-[#FF4D1F] text-[#141414]'
-                      : activeDomain.tone === 'cream'
-                        ? 'border-[#141414]/14 bg-[#F6F3EC] text-[#141414]'
-                        : 'border-[#ECE6D8]/12 bg-[#1D1D1B] text-[#ECE6D8]',
-                  )}
-                >
-                  <div className="min-w-0">
-                    <div className="flex flex-wrap items-center gap-2">
-                      <span
-                        className={cn(
-                          'inline-flex items-center rounded-full px-2.5 py-0.5 font-mono-label text-[11px] font-semibold tabular-nums',
-                          activeDomain.tone === 'black'
-                            ? 'bg-[#FF4D1F] text-[#141414]'
-                            : 'bg-[#141414] text-[#ECE6D8]',
-                        )}
-                      >
-                        {activeDomain.number} / {String(TEAM_DOMAINS.length).padStart(2, '0')}
-                      </span>
-                      <span className={cn('font-mono-label text-[11px]', activeTone.muted)}>
-                        Live domain preview
-                      </span>
-                    </div>
-                    <h3 className="mt-1.5 truncate font-kf text-[clamp(1.35rem,3vw,2.1rem)] leading-[0.98]">
-                      {activeDomain.name}
-                    </h3>
-                  </div>
-
-                  <div className="flex shrink-0 items-center gap-1.5 sm:gap-2">
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setAutoTourPlaying((p) => !p);
-                        setTourTick((t) => t + 1);
-                      }}
-                      aria-label={autoTourPlaying ? 'Pause slideshow' : 'Play slideshow'}
-                      className={cn(
-                        'inline-flex min-h-[36px] min-w-[36px] items-center justify-center rounded-full border transition-colors',
-                        activeDomain.tone === 'black'
-                          ? 'border-[#ECE6D8]/25 bg-[#141414] text-[#ECE6D8] hover:border-[#FF4D1F]'
-                          : 'border-[#141414]/25 bg-[#141414]/10 text-[#141414] hover:bg-[#141414] hover:text-[#ECE6D8]',
-                      )}
-                    >
-                      {autoTourPlaying ? (
-                        <Pause className="h-3.5 w-3.5" aria-hidden="true" />
-                      ) : (
-                        <Play className="h-3.5 w-3.5" aria-hidden="true" />
-                      )}
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setTourTick((t) => t + 1);
-                        setExpandedId(activeDomain.id);
-                      }}
-                      aria-label={`Expand ${activeDomain.name} popup`}
-                      className={cn(
-                        'inline-flex min-h-[36px] items-center gap-1 rounded-full border px-3 font-mono-label text-[11.5px] font-semibold transition-colors',
-                        activeDomain.tone === 'black'
-                          ? 'border-[#ECE6D8]/25 bg-[#141414] text-[#ECE6D8] hover:border-[#FF4D1F]'
-                          : 'border-[#141414]/25 bg-[#141414]/10 text-[#141414] hover:bg-[#141414] hover:text-[#ECE6D8]',
-                      )}
-                    >
-                      <Maximize2 className="h-3.5 w-3.5" aria-hidden="true" />
-                      <span>Full</span>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setShowcaseOpen(false)}
-                      aria-label="Hide live domain preview"
-                      className={cn(
-                        'inline-flex h-[36px] w-[36px] items-center justify-center rounded-full transition-colors',
-                        activeDomain.tone === 'black'
-                          ? 'bg-[#ECE6D8] text-[#141414] hover:bg-[#FF4D1F]'
-                          : 'bg-[#141414] text-[#ECE6D8] hover:bg-[#2A2A28]',
-                      )}
-                    >
-                      <X className="h-4 w-4" strokeWidth={2.2} />
-                    </button>
-                  </div>
-                </div>
-
-                {/* Compact Animated Body: Team Photo + Head/Deputy + Events */}
-                <div className="p-4 sm:p-6">
-                  <AnimatePresence mode="wait" initial={false}>
-                    <motion.div
-                      key={`showcase-${activeDomain.id}`}
-                      initial={prefersReduced ? { opacity: 1 } : { opacity: 0, x: slideDir * 24 }}
-                      animate={{ opacity: 1, x: 0 }}
-                      exit={prefersReduced ? { opacity: 0 } : { opacity: 0, x: slideDir * -18 }}
-                      transition={{ duration: prefersReduced ? 0.01 : 0.24, ease: [0.22, 1, 0.36, 1] }}
-                      className="grid gap-4 lg:grid-cols-12 lg:items-center lg:gap-6"
-                    >
-                      {/* Team photo */}
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setTourTick((t) => t + 1);
-                          setExpandedId(activeDomain.id);
-                        }}
-                        className="group relative aspect-[16/10] w-full overflow-hidden rounded-[14px] bg-[#242422] ring-1 ring-[#ECE6D8]/12 lg:col-span-5"
-                      >
-                        <img
-                          src={activeDomain.teamPhoto}
-                          alt={activeDomain.teamPhotoAlt}
-                          loading="lazy"
-                          decoding="async"
-                          className={cn(
-                            'h-full w-full object-cover transition-transform duration-500 group-hover:scale-[1.03]',
-                            activeDomain.teamPhotoPosition,
-                          )}
-                        />
-                      </button>
-
-                      {/* Summary + Heads + Quick Events */}
-                      <div className="flex flex-col gap-3.5 lg:col-span-7">
-                        <p className="line-clamp-3 text-[14.5px] leading-relaxed text-[#ECE6D8]/90 sm:line-clamp-none">
-                          {activeDomain.description}
-                        </p>
-
-                        <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
-                          <div className="flex items-center gap-3 rounded-[12px] bg-[#1D1D1B] p-2.5 ring-1 ring-[#ECE6D8]/10">
-                            <img
-                              src={activeDomain.head.image}
-                              alt={activeDomain.head.name}
-                              loading="lazy"
-                              decoding="async"
-                              className="h-12 w-10 shrink-0 rounded-[8px] object-cover object-top"
-                            />
-                            <div className="min-w-0">
-                              <p className="font-mono-label text-[11px] uppercase tracking-[0.04em] text-[#FF4D1F]">
-                                {activeDomain.id === 'editorial' ? 'Magazine Head' : 'Head'}
-                              </p>
-                              <p className="truncate font-kf text-[15px] text-[#ECE6D8]">
-                                {activeDomain.head.name}
-                              </p>
-                              <p className="truncate text-[12px] text-[#A7A194]">
-                                {activeDomain.head.role}
-                              </p>
-                            </div>
-                          </div>
-
-                          {activeDomain.deputyHead ? (
-                            <div className="flex items-center gap-3 rounded-[12px] bg-[#1D1D1B] p-2.5 ring-1 ring-[#ECE6D8]/10">
-                              <img
-                                src={activeDomain.deputyHead.image}
-                                alt={activeDomain.deputyHead.name}
-                                loading="lazy"
-                                decoding="async"
-                                className="h-12 w-10 shrink-0 rounded-[8px] object-cover object-top"
-                              />
-                              <div className="min-w-0">
-                                <p className="font-mono-label text-[11px] uppercase tracking-[0.04em] text-[#FF4D1F]">
-                                  Deputy
-                                </p>
-                                <p className="truncate font-kf text-[15px] text-[#ECE6D8]">
-                                  {activeDomain.deputyHead.name}
-                                </p>
-                                <p className="truncate text-[12px] text-[#A7A194]">
-                                  {activeDomain.deputyHead.role}
-                                </p>
-                              </div>
-                            </div>
-                          ) : activeDomain.additionalMembers?.[0] ? (
-                            <div className="flex items-center gap-3 rounded-[12px] bg-[#1D1D1B] p-2.5 ring-1 ring-[#ECE6D8]/10">
-                              <img
-                                src={activeDomain.additionalMembers[0].image}
-                                alt={activeDomain.additionalMembers[0].name}
-                                loading="lazy"
-                                decoding="async"
-                                className="h-12 w-10 shrink-0 rounded-[8px] object-cover object-top"
-                              />
-                              <div className="min-w-0">
-                                <p className="font-mono-label text-[11px] uppercase tracking-[0.04em] text-[#FF4D1F]">
-                                  Editorial
-                                </p>
-                                <p className="truncate font-kf text-[15px] text-[#ECE6D8]">
-                                  {activeDomain.additionalMembers[0].name}
-                                </p>
-                                <p className="truncate text-[12px] text-[#A7A194]">
-                                  {activeDomain.additionalMembers[0].role}
-                                </p>
-                              </div>
-                            </div>
-                          ) : null}
-                        </div>
-
-                        {activeDomain.events.length > 0 && (
-                          <div className="flex flex-wrap gap-2">
-                            {activeDomain.events.slice(0, 3).map((ev) => (
-                              <Link
-                                key={`preview-${activeDomain.id}-${ev.route}-${ev.title}`}
-                                to={ev.route}
-                                className="inline-flex min-h-[34px] items-center gap-1 rounded-full border border-[#ECE6D8]/20 bg-[#1D1D1B] px-3 font-mono-label text-[11.5px] text-[#ECE6D8] transition-colors hover:border-[#FF4D1F] hover:text-[#FF4D1F]"
-                              >
-                                <span>{ev.title}</span>
-                                <ArrowUpRight className="h-3 w-3" aria-hidden="true" />
-                              </Link>
-                            ))}
-                          </div>
-                        )}
-                      </div>
-                    </motion.div>
-                  </AnimatePresence>
-                </div>
-
-                {/* Progress Dots Footer */}
-                <div className="flex items-center justify-between gap-2 border-t border-[#ECE6D8]/10 bg-[#1A1A18] px-4 py-2.5 sm:px-6">
-                  <div className="flex items-center gap-1.5" role="tablist" aria-label="Domain tour progress">
-                    {TEAM_DOMAINS.map((d, i) => {
-                      const current = i === activeIndex;
-                      return (
-                        <button
-                          key={`dot-${d.id}`}
-                          type="button"
-                          role="tab"
-                          aria-selected={current}
-                          aria-label={`Jump to ${d.name}`}
-                          onClick={() => navigateDomain(i)}
-                          className={cn(
-                            'h-2 rounded-full transition-all duration-200',
-                            current ? 'w-6 bg-[#FF4D1F]' : 'w-2 bg-[#ECE6D8]/28 hover:bg-[#ECE6D8]/60',
-                          )}
-                        />
-                      );
-                    })}
-                  </div>
-                  <span className="font-mono-label text-[11px] text-[#A7A194]">
-                    {autoTourPlaying ? 'Auto-cycling all teams' : 'Paused'}
-                  </span>
-                </div>
-              </div>
-            </motion.div>
-          )}
-        </AnimatePresence>
+        {/* Clean hairline scroll progress bar matching Even Sem Storyline (mobile/tablet) */}
+        <div className="spread mt-4 flex items-center gap-3 lg:hidden">
+          <span className="shrink-0 font-mono-label text-[11px] uppercase tracking-[0.08em] text-[#5C5A55]">
+            01 - {String(TEAM_DOMAINS.length).padStart(2, '0')}
+          </span>
+          <div className="relative h-[2px] flex-1 overflow-hidden rounded-full bg-[#141414]/15">
+            <span
+              ref={mobileBarRef}
+              className="block h-full w-full origin-left bg-[#FF4D1F]"
+              style={{ transform: 'scaleX(0.12)' }}
+            />
+          </div>
+          <span className="shrink-0 font-mono-label text-[11px] uppercase tracking-[0.08em] text-[#B3401F]">
+            Scroll →
+          </span>
+        </div>
       </div>
 
       {/* Editorial Lookbook Modal (desktop) / Swipe-to-dismiss Sheet (mobile) */}
@@ -1491,19 +1142,8 @@ export function DomainDeck({
               </AnimatePresence>
               </div>
 
-              {/* Sticky Lookbook Footer: Prev / Auto-play / 01-08 dots / Next */}
-              <div className="relative flex shrink-0 items-center justify-between gap-2 border-t border-[#ECE6D8]/12 bg-[#1A1A18] px-4 py-3 sm:px-7">
-                {tourActive && expandedId && (
-                  <motion.div
-                    key={`modal-bar-${activeDomain.id}-${tourTick}`}
-                    aria-hidden="true"
-                    initial={{ scaleX: 0 }}
-                    animate={{ scaleX: 1 }}
-                    transition={{ duration: TOUR_INTERVAL_MS / 1000, ease: 'linear' }}
-                    style={{ transformOrigin: '0% 50%' }}
-                    className="pointer-events-none absolute inset-x-0 top-0 h-[2px] bg-[#FF4D1F]"
-                  />
-                )}
+              {/* Sticky Lookbook Footer: Prev / 01-08 dots / Next */}
+              <div className="flex shrink-0 items-center justify-between gap-3 border-t border-[#ECE6D8]/12 bg-[#1A1A18] px-4 py-3 sm:px-7">
                 <button
                   type="button"
                   onClick={() => jumpToDomainInModal(activeIndex - 1)}
@@ -1514,44 +1154,26 @@ export function DomainDeck({
                   <span className="hidden sm:inline">Prev</span>
                 </button>
 
-                <div className="flex items-center gap-2">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setAutoTourPlaying((p) => !p);
-                      setTourTick((t) => t + 1);
-                    }}
-                    aria-label={autoTourPlaying ? 'Pause automatic domain tour' : 'Play automatic domain tour'}
-                    className="inline-flex h-[32px] w-[32px] shrink-0 items-center justify-center rounded-full border border-[#ECE6D8]/22 text-[#ECE6D8] transition-colors hover:border-[#FF4D1F] hover:text-[#FF4D1F]"
-                  >
-                    {autoTourPlaying ? (
-                      <Pause className="h-3.5 w-3.5" aria-hidden="true" />
-                    ) : (
-                      <Play className="h-3.5 w-3.5" aria-hidden="true" />
-                    )}
-                  </button>
-
-                  <div className="flex items-center gap-1.5" role="tablist" aria-label="Switch domain">
-                    {TEAM_DOMAINS.map((d, i) => {
-                      const current = i === activeIndex;
-                      return (
-                        <button
-                          key={d.id}
-                          type="button"
-                          role="tab"
-                          aria-selected={current}
-                          aria-label={`View ${d.name} domain`}
-                          onClick={() => jumpToDomainInModal(i)}
-                          className={cn(
-                            'h-2 rounded-full transition-all duration-200',
-                            current
-                              ? 'w-6 bg-[#FF4D1F]'
-                              : 'w-2 bg-[#ECE6D8]/28 hover:bg-[#ECE6D8]/60',
-                          )}
-                        />
-                      );
-                    })}
-                  </div>
+                <div className="flex items-center gap-1.5" role="tablist" aria-label="Switch domain">
+                  {TEAM_DOMAINS.map((d, i) => {
+                    const current = i === activeIndex;
+                    return (
+                      <button
+                        key={d.id}
+                        type="button"
+                        role="tab"
+                        aria-selected={current}
+                        aria-label={`View ${d.name} domain`}
+                        onClick={() => jumpToDomainInModal(i)}
+                        className={cn(
+                          'h-2 rounded-full transition-all duration-200',
+                          current
+                            ? 'w-6 bg-[#FF4D1F]'
+                            : 'w-2 bg-[#ECE6D8]/28 hover:bg-[#ECE6D8]/60',
+                        )}
+                      />
+                    );
+                  })}
                 </div>
 
                 <button
