@@ -42,6 +42,8 @@ import {
   hoursToAictePoints,
   loadEventColumns,
   loadMemberRoster,
+  mergeRosterByTimestamp,
+  notifyMembersUpdatedRemote,
   saveEventColumns,
   saveMemberRoster,
   setMemberEventHours,
@@ -234,6 +236,7 @@ export function AdminHoursPanel() {
       if (res.ok) {
         setAutoSyncState('synced');
         setAutoSyncError(null);
+        void notifyMembersUpdatedRemote(batch.map((m) => memberKey(m)));
       } else {
         setAutoSyncState('error');
         setAutoSyncError(res.error);
@@ -729,14 +732,51 @@ export function AdminHoursPanel() {
       setSbPassInput('');
       setAutoSyncError(null);
       setAutoSyncState('syncing');
-      const syncRes = await syncRosterToSupabase(rosterRef.current, columnsRef.current);
-      if (syncRes.ok) {
+      const remote = await fetchRosterFromSupabase();
+      if (remote.ok && remote.members.length > 0) {
+        const { merged, toPush } = mergeRosterByTimestamp(remote.members, rosterRef.current);
+        rosterRef.current = merged;
+        setRoster(merged);
+        saveMemberRoster(merged);
+        if (remote.columns.length > 0 && columnsRef.current.length === 0) {
+          columnsRef.current = remote.columns;
+          setColumns(remote.columns);
+          saveEventColumns(remote.columns);
+        }
+        if (toPush.length > 0) {
+          const pushRes = await upsertMembersToSupabase(toPush);
+          if (!pushRes.ok) {
+            setAutoSyncState('error');
+            setAutoSyncError(pushRes.error);
+            setStatusNote(`Connected, but pushing ${toPush.length} newer edit(s) failed: ${pushRes.error}`);
+            return;
+          }
+          void notifyMembersUpdatedRemote(toPush.map((m) => memberKey(m)));
+        }
+        const colRes = await upsertEventColumnsToSupabase(columnsRef.current);
+        if (!colRes.ok) {
+          setAutoSyncState('error');
+          setAutoSyncError(colRes.error);
+          setStatusNote(`Connected, but column sync failed: ${colRes.error}`);
+          return;
+        }
         setAutoSyncState('synced');
-        setStatusNote(`Connected as ${data.user.email} and synced ${syncRes.count} members + ${columnsRef.current.length} event columns live to Supabase.`);
+        setStatusNote(
+          toPush.length > 0
+            ? `Connected as ${data.user.email}. Merged ${merged.length} live records and pushed ${toPush.length} newer local edit(s) to Supabase.`
+            : `Connected as ${data.user.email}. Loaded ${merged.length} latest live records from Supabase.`,
+        );
       } else {
-        setAutoSyncState('error');
-        setAutoSyncError(syncRes.error);
-        setStatusNote(`Connected, but sync failed: ${syncRes.error}`);
+        const syncRes = await syncRosterToSupabase(rosterRef.current, columnsRef.current);
+        if (syncRes.ok) {
+          setAutoSyncState('synced');
+          setStatusNote(`Connected as ${data.user.email} and synced ${syncRes.count} members + ${columnsRef.current.length} event columns live to Supabase.`);
+          void notifyMembersUpdatedRemote(rosterRef.current.map((m) => memberKey(m)));
+        } else {
+          setAutoSyncState('error');
+          setAutoSyncError(syncRes.error);
+          setStatusNote(`Connected, but sync failed: ${syncRes.error}`);
+        }
       }
     } finally {
       setSbConnectBusy(false);
@@ -762,6 +802,7 @@ export function AdminHoursPanel() {
         setAutoSyncState('synced');
         setAutoSyncError(null);
         setStatusNote(`Synced ${res.count} members and ${columnsRef.current.length} event columns live to Supabase.`);
+        void notifyMembersUpdatedRemote(['*']);
       } else {
         setAutoSyncState('error');
         setAutoSyncError(res.error);

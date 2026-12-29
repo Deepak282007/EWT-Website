@@ -2,6 +2,8 @@ import { describe, expect, it, vi } from 'vitest';
 import {
   getMemberTotalHours,
   hoursToAictePoints,
+  isSameMemberSnapshot,
+  mergeRosterByTimestamp,
   resolveActiveMember,
   saveMemberRoster,
   setMemberEventHours,
@@ -137,5 +139,42 @@ describe('saveMemberRoster', () => {
     } finally {
       vi.unstubAllGlobals();
     }
+  });
+});
+
+describe('mergeRosterByTimestamp', () => {
+  it('keeps newer remote Supabase edits instead of overwriting with stale local seed', () => {
+    const staleLocal = makeMember({ updatedAt: '2026-01-01T00:00:00.000Z', activities: [] });
+    const newerRemote = setMemberEventHours(
+      makeMember({ source: 'supabase' }),
+      sampleCol,
+      12,
+    );
+    newerRemote.updatedAt = '2026-12-29T07:45:24.350Z';
+
+    const { merged, toPush } = mergeRosterByTimestamp([newerRemote], [staleLocal]);
+    expect(getMemberTotalHours(merged[0])).toBe(12);
+    expect(toPush).toHaveLength(0);
+  });
+
+  it('pushes genuinely newer local edits up to Supabase', () => {
+    const olderRemote = makeMember({ source: 'supabase', updatedAt: '2026-12-29T05:00:00.000Z', activities: [] });
+    const newerLocal = setMemberEventHours(makeMember(), sampleCol, 16);
+    newerLocal.updatedAt = '2026-12-29T08:00:00.000Z';
+
+    const { merged, toPush } = mergeRosterByTimestamp([olderRemote], [newerLocal]);
+    expect(getMemberTotalHours(merged[0])).toBe(16);
+    expect(toPush).toHaveLength(1);
+    expect(toPush[0].username).toBe('test.member');
+  });
+});
+
+describe('isSameMemberSnapshot', () => {
+  it('detects unchanged vs changed activity hours', () => {
+    const base = setMemberEventHours(makeMember({ updatedAt: '2026-12-29T07:45:24.350Z' }), sampleCol, 8);
+    expect(isSameMemberSnapshot(base, { ...base, activities: [...base.activities] })).toBe(true);
+
+    const changed = setMemberEventHours(base, sampleCol, 12);
+    expect(isSameMemberSnapshot(base, changed)).toBe(false);
   });
 });

@@ -70,6 +70,8 @@ export const EVENT_COLUMNS_KEY = 'ewt_event_columns_v1';
 export const MEMBER_SESSION_KEY = 'ewt_member_session_v2';
 export const ROSTER_UPDATED_EVENT = 'ewt-roster-updated';
 export const ROSTER_BROADCAST_CHANNEL = 'ewt-roster-sync';
+export const ROSTER_REALTIME_CHANNEL = 'ewt-member-sync-live';
+const SEED_EPOCH_ISO = '2026-01-01T00:00:00.000Z';
 
 function broadcastRosterUpdate(): void {
   if (typeof window === 'undefined') return;
@@ -190,6 +192,57 @@ export function resolveActiveMember(
   return rosterMatch;
 }
 
+/** Checks whether two member snapshots have identical display data (avoids needless localStorage churn). */
+export function isSameMemberSnapshot(a: MemberProfile | null, b: MemberProfile): boolean {
+  if (!a) return false;
+  if (
+    a.username !== b.username ||
+    a.updatedAt !== b.updatedAt ||
+    a.name !== b.name ||
+    a.roleType !== b.roleType ||
+    a.position !== b.position ||
+    a.previousAictePts !== b.previousAictePts ||
+    a.facultySignedOff !== b.facultySignedOff ||
+    a.reportSubmitted !== b.reportSubmitted ||
+    a.sessionToken !== b.sessionToken
+  ) {
+    return false;
+  }
+  return JSON.stringify(a.activities) === JSON.stringify(b.activities);
+}
+
+/** Merges remote Supabase rows with local rows by updatedAt (newest wins; never lets stale local seed clobber remote). */
+export function mergeRosterByTimestamp(
+  remoteMembers: MemberProfile[],
+  localMembers: MemberProfile[],
+): { merged: MemberProfile[]; toPush: MemberProfile[] } {
+  const keyOf = (m: MemberProfile) => (m.username ?? m.email).trim().toLowerCase();
+  const remoteMap = new Map(remoteMembers.map((m) => [keyOf(m), m]));
+  const mergedMap = new Map<string, MemberProfile>(remoteMap);
+  const toPush: MemberProfile[] = [];
+
+  for (const local of localMembers) {
+    const k = keyOf(local);
+    const remote = remoteMap.get(k);
+    if (!remote) {
+      mergedMap.set(k, local);
+      toPush.push(local);
+      continue;
+    }
+    const localTs = Date.parse(local.updatedAt ?? '') || 0;
+    const remoteTs = Date.parse(remote.updatedAt ?? '') || 0;
+    if (localTs > remoteTs) {
+      mergedMap.set(k, local);
+      toPush.push(local);
+    }
+  }
+
+  return {
+    merged: Array.from(mergedMap.values()).sort((a, b) => (a.srNo ?? 9999) - (b.srNo ?? 9999)),
+    toPush,
+  };
+}
+
 export const isStrictSupabaseAuth =
   isSupabaseConfigured && import.meta.env.VITE_DISABLE_LOCAL_SEED === 'true';
 
@@ -232,6 +285,15 @@ export async function authenticateMember(
               ? 'Could not reach member login service. Please try again.'
               : 'Invalid username, email, or password.',
           };
+        }
+        // If live Supabase explicitly rejected the login, don't fall back to stale static seed
+        if (!error && data === null) {
+          const localOnly = findMemberByIdentity(roster, cleanId);
+          const localEditTs = Date.parse(localOnly?.updatedAt ?? '') || 0;
+          const seedEpochTs = Date.parse(SEED_EPOCH_ISO);
+          if (!localOnly || localEditTs <= seedEpochTs) {
+            return { ok: false, error: 'Invalid username, email, or password.' };
+          }
         }
       } catch {
         if (isStrictSupabaseAuth) {
@@ -420,7 +482,7 @@ function toMemberRow(m: MemberProfile) {
     faculty_signed_off: Boolean(m.facultySignedOff),
     report_submitted: Boolean(m.reportSubmitted),
     activities: m.activities,
-    updated_at: m.updatedAt ?? new Date().toISOString(),
+    updated_at: m.updatedAt ?? SEED_EPOCH_ISO,
   };
 }
 
@@ -604,6 +666,69 @@ export async function logoutMemberFromSupabase(sessionToken?: string): Promise<v
     await sb.rpc('ewt_member_logout', { p_token: sessionToken });
   } catch {
     // best effort revoke
+  }
+}
+
+/**
+ * Broadcasts a lightweight non-PII invalidation ping over Supabase Realtime so open member
+ * phones immediately pull their latest record via ewt_member_get_me (no password or hour data sent).
+ */
+export async function notifyMembersUpdatedRemote(usernames: string[]): Promise<void> {
+  const sb = getSupabaseClient();
+  if (!sb || usernames.length === 0) return;
+  try {
+    const channel = sb.channel(ROSTER_REALTIME_CHANNEL);
+    await new Promise<void>((resolve) => {
+      const timer = setTimeout(() => {
+        void sb.removeChannel(channel);
+        resolve();
+      }, 2000);
+      channel.subscribe((status) => {
+        if (status === 'SUBSCRIBED') {
+          void channel
+            .send({
+              type: 'broadcast',
+              event: 'member-updated',
+              payload: { usernames: usernames.map((u) => u.toLowerCase()), at: Date.now() },
+            })
+            .finally(() => {
+              clearTimeout(timer);
+              setTimeout(() => void sb.removeChannel(channel), 250);
+              resolve();
+            });
+        } else if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT') {
+          clearTimeout(timer);
+          void sb.removeChannel(channel);
+          resolve();
+        }
+      });
+    });
+  } catch {
+    // best effort realtime ping; 10s poll + focus refresh still catch updates
+  }
+}
+
+/** Subscribes to non-PII member update pings so open phones refresh instantly after an Admin edit. */
+export function subscribeMemberUpdatesRemote(onUpdate: (usernames: string[]) => void): () => void {
+  const sb = getSupabaseClient();
+  if (!sb) return () => undefined;
+  try {
+    const channel = sb
+      .channel(ROSTER_REALTIME_CHANNEL)
+      .on('broadcast', { event: 'member-updated' }, (msg) => {
+        const list = (msg?.payload as { usernames?: unknown } | undefined)?.usernames;
+        if (Array.isArray(list)) {
+          onUpdate(list.map((v) => String(v).toLowerCase()));
+        } else {
+          onUpdate(['*']);
+        }
+      })
+      .subscribe();
+    return () => {
+      void sb.removeChannel(channel);
+    };
+  } catch {
+    return () => undefined;
   }
 }
 

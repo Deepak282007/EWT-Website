@@ -24,6 +24,7 @@ import {
   submitCorrectionRequest,
   type CorrectionRequest,
 } from '@/lib/corrections';
+import { isSupabaseConfigured } from '@/lib/supabase';
 import {
   AICTE_TARGET_POINTS,
   DLLE_GRACE_MARKS,
@@ -38,10 +39,12 @@ import {
   changeMemberPassword,
   formatPts,
   hoursToAictePoints,
+  isSameMemberSnapshot,
   loadMemberRoster,
   logoutMemberFromSupabase,
   refreshMemberFromSupabase,
   resolveActiveMember,
+  subscribeMemberUpdatesRemote,
   type MemberProfile,
   type UpcomingMemberEvent,
 } from '@/data/memberPortal';
@@ -330,12 +333,14 @@ function MergeEventTunnel() {
 /** Read-only member sign-in gate. Authenticated via username + salted SHA-256 password hash. */
 function MemberLoginGate({
   roster,
+  initialIdentifier = '',
   onLogin,
 }: {
   roster: MemberProfile[];
+  initialIdentifier?: string;
   onLogin: (profile: MemberProfile) => void;
 }) {
-  const [identifier, setIdentifier] = useState('');
+  const [identifier, setIdentifier] = useState(initialIdentifier);
   const [password, setPassword] = useState('');
   const [showPw, setShowPw] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -607,6 +612,7 @@ export default function MemberPortalPage() {
   const [refreshing, setRefreshing] = useState(false);
   const [refreshNote, setRefreshNote] = useState<string | null>(null);
   const [pollSupported, setPollSupported] = useState(true);
+  const [preFillIdentifier, setPreFillIdentifier] = useState('');
 
   useEffect(() => {
     const sync = () => setRoster(loadMemberRoster());
@@ -637,6 +643,7 @@ export default function MemberPortalPage() {
   // Instant cross-device refresh when sessionToken is issued by Supabase ewt_member_login
   useEffect(() => {
     const token = sessionMember?.sessionToken;
+    const myUser = (sessionMember?.username ?? '').toLowerCase();
     if (!token || !pollSupported) return;
     let cancelled = false;
 
@@ -645,28 +652,52 @@ export default function MemberPortalPage() {
       const res = await refreshMemberFromSupabase(token);
       if (cancelled) return;
       if (res.ok) {
-        setMember(res.member);
+        setMember((prev) => (isSameMemberSnapshot(prev, res.member) ? prev : res.member));
         return;
       }
       if (res.unsupported) {
         setPollSupported(false);
       } else if (res.expired) {
+        setPreFillIdentifier(sessionMember?.username ?? sessionMember?.email ?? '');
         setMember(null);
       }
     };
 
     pullLatest();
-    const interval = window.setInterval(pullLatest, 15000);
-    const onFocus = () => { pullLatest(); };
+    const interval = window.setInterval(pullLatest, 10000);
+    const onFocus = () => { void pullLatest(); };
+    const onOnline = () => { void pullLatest(); };
     window.addEventListener('focus', onFocus);
+    window.addEventListener('online', onOnline);
     document.addEventListener('visibilitychange', onFocus);
+
+    // Realtime broadcast listener: updates in <200ms the moment Admin saves hours
+    const unsubRealtime = subscribeMemberUpdatesRemote((usernames) => {
+      if (usernames.includes('*') || (myUser && usernames.includes(myUser))) {
+        void pullLatest();
+      }
+    });
+
     return () => {
       cancelled = true;
       window.clearInterval(interval);
       window.removeEventListener('focus', onFocus);
+      window.removeEventListener('online', onOnline);
       document.removeEventListener('visibilitychange', onFocus);
+      unsubRealtime();
     };
-  }, [sessionMember?.sessionToken, pollSupported, setMember]);
+  }, [sessionMember?.sessionToken, sessionMember?.username, sessionMember?.email, pollSupported, setMember]);
+
+  const needsReconnectForLiveSync = Boolean(
+    isSupabaseConfigured && sessionMember && !sessionMember.sessionToken,
+  );
+
+  const handleReconnectForSync = () => {
+    const nextId = sessionMember?.username ?? sessionMember?.email ?? '';
+    setPreFillIdentifier(nextId);
+    void logoutMemberFromSupabase(sessionMember?.sessionToken);
+    setMember(null);
+  };
 
   const handleManualRefresh = async () => {
     setRefreshing(true);
@@ -681,14 +712,15 @@ export default function MemberPortalPage() {
         setMember(res.member);
         setRefreshNote('Synced latest hours from server.');
       } else if (res.expired) {
+        setPreFillIdentifier(sessionMember?.username ?? sessionMember?.email ?? '');
         setMember(null);
       } else if (res.unsupported) {
         setRefreshNote('Sign out and sign back in to pull the latest server update.');
       } else {
         setRefreshNote('Could not reach server. Showing last saved record.');
       }
-    } else if (sessionMember?.source === 'supabase') {
-      setRefreshNote('Sign out and sign back in to pull the latest server update.');
+    } else if (isSupabaseConfigured) {
+      setRefreshNote('Tap "Sign in to sync" above once to connect this device to live server updates.');
     } else {
       setRefreshNote('Refreshed local record.');
     }
@@ -863,7 +895,16 @@ export default function MemberPortalPage() {
   };
 
   if (!member) {
-    return <MemberLoginGate roster={roster} onLogin={setMember} />;
+    return (
+      <MemberLoginGate
+        roster={roster}
+        initialIdentifier={preFillIdentifier}
+        onLogin={(profile) => {
+          setPreFillIdentifier('');
+          setMember(profile);
+        }}
+      />
+    );
   }
 
   const rolePoster = getMemberRolePoster(member);
@@ -950,6 +991,24 @@ export default function MemberPortalPage() {
         <div className="min-w-0 flex-1 space-y-12 pb-10">
           {/* SECTION 1: #opening ("Five lanes to 120 hours." + bold condensed poster Role Pass) */}
           <section id="opening" aria-labelledby="member-hero-title" className="pt-2 lg:pt-4">
+            {needsReconnectForLiveSync && (
+              <div
+                role="status"
+                className="mb-5 flex flex-wrap items-center justify-between gap-3 rounded-[18px] border-[1.5px] border-[#0e0e10] bg-[#ffb300] px-4 py-3 text-[#0e0e10]"
+              >
+                <p className="text-[13.5px] font-semibold leading-snug">
+                  This device is using an older cached session. Sign in once to pull live hours from the server automatically.
+                </p>
+                <button
+                  type="button"
+                  onClick={handleReconnectForSync}
+                  className="inline-flex min-h-[36px] shrink-0 items-center gap-1.5 rounded-full bg-[#0e0e10] px-4 text-[12.5px] font-semibold text-white transition-transform hover:scale-[1.03]"
+                >
+                  <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />
+                  <span>Sign in to sync</span>
+                </button>
+              </div>
+            )}
             <div className="grid gap-6 lg:grid-cols-12 lg:items-center lg:gap-8">
               <div className="lg:col-span-7">
                 <div className="flex flex-wrap items-center gap-2">
