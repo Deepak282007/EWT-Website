@@ -1,8 +1,6 @@
 import { sha256Hex } from '@/lib/auth-hash';
 
 // Single-admin local gate (password is NEVER stored in plaintext in source code).
-// For true zero-commit production database security, pair this with Supabase Auth + RLS
-// and rotate this password before public launch.
 const ADMIN_SESSION_KEY = 'ewt_admin_session_v1';
 const ADMIN_USER_ID = 'tcetewt250809';
 const ADMIN_PASSWORD_SALT = '32cb02e2c9b346fe';

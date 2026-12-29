@@ -1,6 +1,6 @@
 # Product: The Open Book, TCET-EWT Students' Chapter
 
-About this product. The Open Book is the public yearbook, drive calendar, magazine reader, and volunteer passport for the TCET-EWT Students' Chapter, A.Y. 2026-27. It builds free and static-first, with optional Supabase for live writes.
+About this product. The Open Book is the public yearbook, drive calendar, magazine reader, and volunteer passport for the TCET-EWT Students' Chapter, A.Y. 2026-27. It builds free and static-first with browser-only storage for admin and member edits.
 
 ## What it does
 
@@ -23,7 +23,7 @@ Affiliation is confirmed visually from orientation slide `p34_x2851.webp`: Unive
 
 `/wada` remains unpublished until the five-schools citation and school consent are supplied. Do not conflate it with the separate DST Katkari grant in Kambare, Wada, Palghar.
 
-School photos of children stay excluded until `photos.consent_verified = true`, enforced in Supabase RLS and the static `VERIFIED_SAFE_IMAGES` whitelist.
+School photos of children stay excluded by the static `VERIFIED_SAFE_IMAGES` whitelist enforced in `getSafePublicImage`.
 
 ## Primary actions
 

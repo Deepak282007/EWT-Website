@@ -5,7 +5,6 @@ import { useSnapshot } from '@/hooks/useSnapshot';
 import { usePageMeta } from '@/hooks/usePageMeta';
 import {
   applySnapshot,
-  clearRemoteSnapshot,
   loadDraft,
   publishSnapshotToRemote,
   resetSnapshot,
@@ -19,8 +18,8 @@ import {
   CORRECTIONS_UPDATED_EVENT,
   getPendingCorrectionCount,
 } from '@/lib/corrections';
-import { isStrictSupabaseAuth, loadMemberRoster } from '@/data/memberPortal';
-import { getSupabaseClient, isSupabaseConfigured, uploadMediaToSupabase } from '@/lib/supabase';
+import { loadMemberRoster } from '@/data/memberPortal';
+import { saveLocalMedia } from '@/lib/local-media';
 import { AdminHoursPanel } from '@/components/AdminHoursPanel';
 import {
   CompletedEventsCmsPanel,
@@ -34,7 +33,6 @@ import type { SiteContent } from '@/data/cmsDefaults';
 import { cn, getVerifiedImagePaths } from '@/lib/utils';
 import type { SnapshotData } from '@/types/snapshot';
 
-const IS_CONFIGURED = isSupabaseConfigured;
 const VERIFIED_IMAGES = getVerifiedImagePaths();
 
 type ArchiveItem = SnapshotData['epiphany']['archive'][number];
@@ -71,19 +69,6 @@ const TABS = [
   'Publish & media',
 ] as const;
 type Tab = (typeof TABS)[number];
-
-async function fileToWebpDataUrl(file: File): Promise<string> {
-  const bitmap = await createImageBitmap(file);
-  const scale = Math.min(1, 1400 / Math.max(bitmap.width, bitmap.height));
-  const canvas = document.createElement('canvas');
-  canvas.width = Math.round(bitmap.width * scale);
-  canvas.height = Math.round(bitmap.height * scale);
-  const ctx = canvas.getContext('2d');
-  if (!ctx) throw new Error('canvas unavailable');
-  ctx.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
-  bitmap.close();
-  return canvas.toDataURL('image/webp', 0.82);
-}
 
 function Field({ label, children, hint }: { label: string; children: ReactNode; hint?: string }) {
   return (
@@ -144,7 +129,7 @@ function ImageField({
     setBusy(true);
     setError(null);
     try {
-      onChange(isSupabaseConfigured ? await uploadMediaToSupabase(file, 'images') : await fileToWebpDataUrl(file));
+      onChange(await saveLocalMedia(file, 'images'));
     } catch (err) {
       setError(
         err instanceof Error
@@ -213,7 +198,7 @@ function ImageField({
   );
 }
 
-/** Uploads a magazine PDF straight to the Supabase ewt-media bucket (pdfs/ folder). */
+/** Uploads a magazine PDF to browser storage so it persists across reloads on this device. */
 function PdfUploadButton({
   onUploaded,
 }: {
@@ -231,18 +216,14 @@ function PdfUploadButton({
       setError('Choose a PDF file.');
       return;
     }
-    if (!isSupabaseConfigured) {
-      setError('Uploading to ewt-media needs Supabase (VITE_SUPABASE_URL and VITE_SUPABASE_ANON_KEY). Without it, place the PDF in public/ and paste its path.');
-      return;
-    }
     setBusy(true);
     setError(null);
     try {
-      const url = await uploadMediaToSupabase(file, 'pdfs');
+      const url = await saveLocalMedia(file, 'pdfs');
       const sizeMB = Math.round((file.size / 1048576) * 10) / 10;
       onUploaded(url, sizeMB);
     } catch (err) {
-      setError(`Upload failed: ${err instanceof Error ? err.message : 'Check ewt-media bucket limits and admin sign-in.'}`);
+      setError(`Upload failed: ${err instanceof Error ? err.message : 'Check browser storage space and try a smaller PDF.'}`);
     } finally {
       setBusy(false);
     }
@@ -258,7 +239,7 @@ function PdfUploadButton({
           className="btn-press inline-flex min-h-[38px] items-center gap-1.5 rounded-full bg-espresso px-4 font-mono-label text-[12px] text-cream disabled:opacity-50"
         >
           <CloudUpload className="h-3.5 w-3.5" aria-hidden="true" />
-          <span>{busy ? 'Uploading PDF…' : 'Upload PDF to ewt-media'}</span>
+          <span>{busy ? 'Uploading PDF…' : 'Upload PDF'}</span>
         </button>
         <input ref={fileRef} type="file" accept="application/pdf,.pdf" onChange={handleFile} className="hidden" />
       </div>
@@ -300,73 +281,19 @@ export default function AdminPage() {
     setPublishingCms(true);
     const res = await publishCms('Published from Admin header');
     setPublishingCms(false);
-    if (res.remoteSynced) {
-      setNotice('Published live to Supabase! Previous version archived in Publish & media for rollback.');
-    } else if (res.remoteError) {
-      setNotice(`Published locally (Supabase error: ${res.remoteError}).`);
-    } else {
-      setNotice('Published live on this device! Previous version archived in Publish & media for rollback.');
-    }
+    setNotice(
+      res.saved
+        ? 'Published live! Previous version archived in Publish & media for rollback.'
+        : 'Published live for this browser session. Download site-content.json to persist it permanently.',
+    );
   }
   const [notice, setNotice] = useState<string | null>(null);
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
   const [authBusy, setAuthBusy] = useState(false);
-  // When Supabase is configured, require a real persistent Supabase Auth session so
-  // hours, images, events & site edits all auto-sync from ONE single login.
-  const requireSupabaseLogin = IS_CONFIGURED || isStrictSupabaseAuth;
-  const [signedIn, setSignedIn] = useState<boolean>(() =>
-    requireSupabaseLogin ? false : isAdminSessionActive(),
-  );
-  const [checkingSession, setCheckingSession] = useState<boolean>(() => requireSupabaseLogin);
-
-  useEffect(() => {
-    const client = getSupabaseClient();
-    if (!client) {
-      setCheckingSession(false);
-      return;
-    }
-    let active = true;
-
-    const verifyUser = async (userId: string | undefined) => {
-      if (!userId) {
-        if (active) {
-          setSignedIn(false);
-          setCheckingSession(false);
-        }
-        return;
-      }
-      const { data: profile } = await client
-        .from('profiles')
-        .select('role')
-        .eq('id', userId)
-        .single();
-      if (!active) return;
-      if (profile && ['admin', 'faculty'].includes(profile.role)) {
-        clearAdminSession();
-        setSignedIn(true);
-      } else {
-        setSignedIn(false);
-      }
-      setCheckingSession(false);
-    };
-
-    client.auth.getSession()
-      .then(({ data }) => verifyUser(data.session?.user?.id))
-      .catch(() => {
-        if (active) setCheckingSession(false);
-      });
-
-    const { data: authSub } = client.auth.onAuthStateChange((_event, session) => {
-      void verifyUser(session?.user?.id);
-    });
-
-    return () => {
-      active = false;
-      authSub.subscription.unsubscribe();
-    };
-  }, []);
+  const [signedIn, setSignedIn] = useState<boolean>(() => isAdminSessionActive());
+  const [checkingSession, setCheckingSession] = useState(false);
   const [openEvent, setOpenEvent] = useState<number | null>(null);
   const [openArchive, setOpenArchive] = useState<number | null>(null);
   const [openProgramme, setOpenProgramme] = useState<number | null>(null);
@@ -426,19 +353,15 @@ export default function AdminPage() {
     anchor.click();
     anchor.remove();
     URL.revokeObjectURL(url);
-    setNotice(
-      isSupabaseConfigured
-        ? 'Downloaded snapshot.json backup. Use "Publish snapshot live" to publish without rebuilding.'
-        : 'Downloaded snapshot.json. Replace public/data/snapshot.json and rebuild to publish.'
-    );
+    setNotice('Downloaded snapshot.json. Replace public/data/snapshot.json and rebuild to publish.');
   }
 
   async function handlePublishSnapshotLive() {
     const res = await publishSnapshotToRemote(draft);
     setNotice(
       res.ok
-        ? 'Published magazine and snapshot changes live via Supabase (no rebuild needed).'
-        : `Live publish failed: ${res.error}. Sign in with a Supabase admin account or check RLS.`
+        ? 'Published magazine and snapshot changes live (no rebuild needed).'
+        : `Live publish failed: ${res.error}.`
     );
   }
 
@@ -451,8 +374,8 @@ export default function AdminPage() {
     const res = await publishSnapshotToRemote(next);
     setNotice(
       res.ok
-        ? 'Uploaded PDF to ewt-media and published live to /epiphany.'
-        : `Uploaded to Storage, but live publish failed: ${res.error}. Click "Publish snapshot live" after signing in.`
+        ? 'Uploaded PDF and published live to /epiphany.'
+        : `Uploaded PDF, but live publish failed: ${res.error}.`
     );
   }
 
@@ -470,13 +393,12 @@ export default function AdminPage() {
     const res = await publishSnapshotToRemote(next);
     setNotice(
       res.ok
-        ? 'Uploaded archive PDF to ewt-media and published live.'
-        : `Uploaded to Storage, but live publish failed: ${res.error}. Click "Publish snapshot live".`
+        ? 'Uploaded archive PDF and published live.'
+        : `Uploaded archive PDF, but live publish failed: ${res.error}.`
     );
   }
 
   async function handleReset() {
-    await clearRemoteSnapshot();
     const fresh = await resetSnapshot();
     setDraft(fresh);
     setOpenEvent(null);
@@ -490,39 +412,9 @@ export default function AdminPage() {
     setNotice(null);
     setAuthBusy(true);
     try {
-      // 1. Local fallback gate is ONLY used when Supabase is not configured at all
-      if (!requireSupabaseLogin) {
-        const res = await verifySingleAdminLogin(email, password);
-        if (!res.ok) {
-          setNotice(res.error);
-          return;
-        }
-        setSignedIn(true);
-        setPassword('');
-        return;
-      }
-
-      if (!email.includes('@')) {
-        setNotice('Sign in once with your Supabase admin email (e.g. tcetewt@gmail.com) so hours, images & edits auto-sync everywhere.');
-        return;
-      }
-
-      // 2. Single persistent Supabase Auth login (auto-refreshes session & powers live DB + Storage)
-      const client = getSupabaseClient();
-      if (!client) return;
-      const { data, error } = await client.auth.signInWithPassword({ email: email.trim(), password });
-      if (error || !data.user) {
-        setNotice(error?.message ?? 'Sign-in failed.');
-        return;
-      }
-      const { data: profile } = await client
-        .from('profiles')
-        .select('role')
-        .eq('id', data.user.id)
-        .single();
-      if (!profile || !['admin', 'faculty'].includes(profile.role)) {
-        await client.auth.signOut();
-        setNotice('This account does not have admin access.');
+      const res = await verifySingleAdminLogin(email, password);
+      if (!res.ok) {
+        setNotice(res.error);
         return;
       }
       setSignedIn(true);
@@ -536,14 +428,6 @@ export default function AdminPage() {
 
   async function handleSignOut() {
     clearAdminSession();
-    const client = getSupabaseClient();
-    if (client) {
-      try {
-        await client.auth.signOut();
-      } catch {
-        // ignore network error on sign-out
-      }
-    }
     setSignedIn(false);
     setEmail('');
     setPassword('');
@@ -566,7 +450,7 @@ export default function AdminPage() {
             <div className="flex items-center justify-between gap-3">
               <span className="inline-flex items-center gap-1.5 rounded-full bg-espresso px-3.5 py-1.5 font-mono-label text-[12px] text-mustard">
                 <ShieldCheck className="h-3.5 w-3.5" aria-hidden="true" />
-                <span>{requireSupabaseLogin ? 'One-time admin login' : 'Single admin access'}</span>
+                <span>Single admin access</span>
               </span>
               <Link
                 to="/member"
@@ -579,16 +463,14 @@ export default function AdminPage() {
               Admin sign in
             </h1>
             <p className="mt-3 text-[15px] leading-relaxed text-ink-2">
-              {requireSupabaseLogin
-                ? 'Sign in once with your Supabase admin email & password. This browser stays signed in automatically and auto-syncs hours, images, events, and site edits live to every phone.'
-                : 'Enter the single TCET-EWT admin user ID and password to manage member hours, events, team profiles, and site content.'}
+              Enter the single TCET-EWT admin user ID and password to manage member hours, events, team profiles, and site content.
             </p>
             <form onSubmit={handleSignIn} className="mt-6 space-y-5">
-              <Field label={requireSupabaseLogin ? 'Supabase admin email' : 'Admin user ID'}>
+              <Field label="Admin user ID">
                 <input
                   id="admin-email"
-                  type={requireSupabaseLogin ? 'email' : 'text'}
-                  autoComplete={requireSupabaseLogin ? 'email' : 'username'}
+                  type="text"
+                  autoComplete="username"
                   required
                   value={email}
                   onChange={(e) => {
@@ -596,7 +478,7 @@ export default function AdminPage() {
                     setNotice(null);
                   }}
                   className="register-input font-mono text-[14.5px]"
-                  placeholder={requireSupabaseLogin ? 'tcetewt@gmail.com' : 'Enter admin user ID'}
+                  placeholder="Enter admin user ID"
                 />
               </Field>
               <Field label="Password">
@@ -701,8 +583,8 @@ export default function AdminPage() {
           >
             <span className="block font-mono-label text-[11px] uppercase text-cream/65">Sync mode</span>
             <span className="mt-1 flex items-center gap-1.5 text-[14px] font-semibold text-cream">
-              <span className={cn('h-2 w-2 rounded-full', isSupabaseConfigured ? 'bg-sage-chip' : 'bg-mustard')} aria-hidden="true" />
-              {isSupabaseConfigured ? 'Supabase live DB' : 'Local / static mode'}
+              <span className="h-2 w-2 rounded-full bg-sage-chip" aria-hidden="true" />
+              Local / browser storage
             </span>
           </button>
           <button
@@ -829,23 +711,18 @@ export default function AdminPage() {
                   {label}
                 </button>
               ))}
-              {isSupabaseConfigured && (
-                <button
-                  type="button"
-                  onClick={handlePublishSnapshotLive}
-                  className="ml-auto inline-flex min-h-[34px] items-center gap-1.5 rounded-full bg-espresso px-3.5 font-mono-label text-[11.5px] text-cream hover:bg-espresso/90"
-                >
-                  <CloudUpload className="h-3 w-3" aria-hidden="true" />
-                  <span>Publish snapshot live</span>
-                </button>
-              )}
+              <button
+                type="button"
+                onClick={handlePublishSnapshotLive}
+                className="ml-auto inline-flex min-h-[34px] items-center gap-1.5 rounded-full bg-espresso px-3.5 font-mono-label text-[11.5px] text-cream hover:bg-espresso/90"
+              >
+                <CloudUpload className="h-3 w-3" aria-hidden="true" />
+                <span>Publish snapshot live</span>
+              </button>
               <button
                 type="button"
                 onClick={handleDownload}
-                className={cn(
-                  'inline-flex min-h-[34px] items-center rounded-full border border-rule bg-cream px-3.5 font-mono-label text-[11.5px] text-espresso hover:bg-mustard/30',
-                  !isSupabaseConfigured && 'ml-auto'
-                )}
+                className="inline-flex min-h-[34px] items-center rounded-full border border-rule bg-cream px-3.5 font-mono-label text-[11.5px] text-espresso hover:bg-mustard/30"
               >
                 Download snapshot.json ↓
               </button>
@@ -1167,18 +1044,16 @@ export default function AdminPage() {
               <>
                 <Card
                   title="Current issue"
-                  subtitle="Hero, flipbook, and download on /epiphany. Upload a PDF to ewt-media to publish without a git commit."
+                  subtitle="Hero, flipbook, and download on /epiphany. Upload a PDF to browser storage to publish without a git commit."
                   action={
-                    isSupabaseConfigured ? (
-                      <button
-                        type="button"
-                        onClick={handlePublishSnapshotLive}
-                        className="btn-press inline-flex min-h-[38px] items-center gap-1.5 rounded-full bg-espresso px-4 font-mono-label text-[12px] text-cream"
-                      >
-                        <CloudUpload className="h-3.5 w-3.5" aria-hidden="true" />
-                        <span>Publish magazine edits live</span>
-                      </button>
-                    ) : undefined
+                    <button
+                      type="button"
+                      onClick={handlePublishSnapshotLive}
+                      className="btn-press inline-flex min-h-[38px] items-center gap-1.5 rounded-full bg-espresso px-4 font-mono-label text-[12px] text-cream"
+                    >
+                      <CloudUpload className="h-3.5 w-3.5" aria-hidden="true" />
+                      <span>Publish magazine edits live</span>
+                    </button>
                   }
                 >
                   <div className="grid gap-4 sm:grid-cols-2">

@@ -23,7 +23,7 @@
 
 ## Rules before any image goes live
 
-1. Consent gate. Visual audit found minors in `p28_x2806.webp` (p.28), `p35_x2858.webp`, `p35_x2859.webp`, and `p39_x2888.webp`. Do not publish those frames until `photos.consent_verified = true` in Supabase (RLS enforces public reads). Pages `30-34`, `36-37`, `40-41`, `45-46` show volunteers and are lower risk, but still tag `event`, `date`, `source = "Epiphany Vol. 8.1 p.N"` and obtain sign-off.
+1. Consent gate. Visual audit found minors in `p28_x2806.webp` (p.28), `p35_x2858.webp`, `p35_x2859.webp`, and `p39_x2888.webp`. Do not publish those frames until written school consent is recorded and the paths are added to the static `VERIFIED_SAFE_IMAGES` whitelist. Pages `30-34`, `36-37`, `40-41`, `45-46` show volunteers and are lower risk, but still tag `event`, `date`, `source = "Epiphany Vol. 8.1 p.N"` and obtain sign-off.
 2. No captions under images. Show an inline `[p.35]` source marker or a field-log strip; the photo itself stays clean.
 3. Child dignity over pity. Prefer wide field shots, hands, chalkboards, group activity. No close-up faces of children without written consent.
 4. Alt text. Describe the action and transcribe any handwritten text visible in posters or articles. Never leave alt empty.

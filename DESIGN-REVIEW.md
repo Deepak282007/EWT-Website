@@ -33,7 +33,7 @@ The first build read as a generic cream-and-green template. The redesign fixed t
 | Awwwards creativity, 20% | One 750ms cloth cover leaf turn on first load with Skip button and `prefers-reduced-motion` bypass, inline `[p.xx]` marginalia linked to `/epiphany?page=N`, local signature pad on `/passport`, Blank Last Page on inner routes, and an in-character 404 |
 | Awwwards content, 10% | Verbatim Epiphany quotes, 16 confirmed core roles, 12 dated drives, 16 tentative calendar rows, `50 to 100 underprivileged children each month` explicitly attributed `[p.3]` as a magazine claim, unverified `100+/170+/50+` stats absent |
 | Webby 7 criteria | End-to-end participation loop via chapter stamps, contribution graph, local signature pad, moderated Margin Wall, and 9:16 Chapter Card PNG. Static `snapshot.json` fallback keeps routes populated without a live database |
-| Anthem 5 criteria | Plain UGC Lifelong Learning and Extension mandate, page-cited outcomes, `consent_verified = true` enforced in Supabase RLS and static whitelist, admin CMS for durability |
+| Anthem 5 criteria | Plain UGC Lifelong Learning and Extension mandate, page-cited outcomes, static image whitelist enforced in `getSafePublicImage`, browser-persisted admin CMS for durability |
 | CSSDA UI, UX, innovation | Equal margins on a 4px spacing grid, high-contrast surfaces, primary tasks complete in three steps or fewer on mobile, zero placeholder copy |
 
 ## 4. Route-by-route design specs

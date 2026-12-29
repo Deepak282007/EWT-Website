@@ -57,7 +57,7 @@ The Persona Router is a 4-tile bento on the first spread. It uses real `<a>` lin
 | `team` | 6 | `/team` portraits |
 | `acknowledgement`, `contact` | 4 | `/about` partners, `/contact` |
 
-Consent rule. Files `p35`, `p38`, and `p39` show children at schools. They stay hidden until `photos.consent_verified = true`, enforced in Supabase RLS and the static `VERIFIED_SAFE_IMAGES` whitelist. Prefer wide field shots, hands, chalkboards, and group activity.
+Consent rule. Files `p35`, `p38`, and `p39` show children at schools. They stay hidden by the static `VERIFIED_SAFE_IMAGES` whitelist enforced in `getSafePublicImage`. Prefer wide field shots, hands, chalkboards, and group activity.
 
 ### 3.2 Secondary image source: `@tcet_ewt` Instagram
 
@@ -123,7 +123,7 @@ Top navigation has 6 items: Our work, Stories, Calendar, Epiphany, About, and Jo
 | `/calendar` | 12 dated Epiphany events, 16 tentative rows, filters, tentative badges, 3-field RSVP, `.ics` download | `@kibo-ui/calendar`, shadcn `Dialog` |
 | `/epiphany` | In-site 50-page Vol. 8.1 reader, `EPIPHANY-INDEX.md` Article-to-Drive index, downloadable web PDF, optional Heyzine embed if later supplied; 2021 archive shelf below | Custom page reader, `EPIPHANY-INDEX.md` |
 | `/wada` | Mumbai to Wada SVG route with 5 pins; unpublished until citation and consent are supplied | Custom SVG, `@kokonutui/contact-sheet` |
-| `/passport` | Volunteer passport with Supabase Auth, contribution graph, calendar, signature pad, ink stamp per drive, downloadable record PNG | `@kibo-ui/contribution-graph`, `calendar`, `@kokonutui/signature-pad`, `html-to-image` |
+| `/passport` | Volunteer passport with local member login, contribution graph, calendar, signature pad, ink stamp per drive, downloadable record PNG | `@kibo-ui/contribution-graph`, `calendar`, `@kokonutui/signature-pad`, `html-to-image` |
 | `/about`, `/team`, `/contact`, `/join` | UGC mandate, Future Scope 5 pillars, President's Desk and Manager's POV quotes, confirmed faculty, 16 confirmed core role cards, 4-audience contact routing, 5-field Join | shadcn `Form`, `@coss/frame` |
 | `/admin` | CRUD events, chapters, moderation queue, photo consent flags; admin or faculty role plus RLS | shadcn `Table`, `Dialog`, `Drawer` |
 | `404` | "This page has not been written yet. The next chapter needs you." plus Join link | Static |
@@ -178,7 +178,7 @@ Selected from the 713-registry and 9,193-entry free sweeps (`LIBRARY-SWEEP.md`).
 | Fonts | `@fontsource/spectral`, `@fontsource-variable/public-sans`, `@fontsource/chivo-mono`, `@fontsource/noto-sans-devanagari` | Self-hosted, SIL OFL 1.1 |
 | Image build | `sharp` to AVIF/WebP and srcset | `npm i -D sharp` (Apache 2.0) |
 | PDF processing | `pymupdf` `rewrite_images` and object-stream save | Local build script |
-| DB, Auth, Storage | Supabase free, RLS, `public/data/snapshot.json` fallback | `npm i @supabase/supabase-js` |
+| Data & storage | Static `public/data/snapshot.json`, browser localStorage, IndexedDB media | built-in browser APIs |
 | Hosting | Cloudflare Pages (unmetered static, 25 MiB/file cap) | `wrangler` |
 | Optional services | Resend (3k emails/mo), Umami Cloud (100k events/mo), Sentry Developer (5k errors/mo), Heyzine free (optional secondary embed) | Free tiers |
 | QA | Lighthouse, axe, Playwright, WebPageTest Starter | CI |
@@ -191,10 +191,10 @@ TypeScript discipline enforces strict mode, `unknown` at external boundaries, Zo
 
 Tables: `profiles`, `events`, `registrations`, `chapters`, `artifacts`, `notes`, `stamps`, `photos`, `epiphany_issues`, `epiphany_articles`.
 
-1. Public reads require `published = true AND consent_verified = true` on `photos`, `artifacts`, and `chapters`, enforced in Supabase RLS.
+1. Public image reads require a path in the static `VERIFIED_SAFE_IMAGES` whitelist enforced in `getSafePublicImage`.
 2. `profiles`, `registrations` contact fields, `notes` moderation queue, and all admin writes require `auth.role() IN ('admin','faculty')` plus JWT. Do not add attendance or fine endpoints.
-3. `public/data/snapshot.json` commits public events, chapters, sourced figures, team roles, and the Epiphany index so a 7-day Supabase idle pause never leaves visitors on a spinner.
-4. Forms validate with Zod on the client and enforce constraints in Supabase. Errors appear under their own fields, and confirmations show only after a real write.
+3. `public/data/snapshot.json` commits public events, chapters, sourced figures, team roles, and the Epiphany index so every route renders instantly.
+4. Forms validate with Zod on the client. Errors appear under their own fields, and confirmations show only after a real local write.
 
 ## 8. Performance, accessibility, SEO, and QA gates
 
@@ -209,11 +209,11 @@ Tables: `profiles`, `events`, `registrations`, `chapters`, `artifacts`, `notes`,
 
 Week 1 builds the foundation and usability: Vite scaffold, `components.json`, tokens and fonts, Sharp image pipeline over the 85 Epiphany WebPs and 35 IG JPGs, cover and first spread, Persona Router, `/team` with 16 confirmed role cards, 3 chapters from Epiphany, `/calendar` with 12 dated and 16 tentative rows plus RSVP and `.ics`, 5-field `/join`, `/contact`, and `snapshot.json`.
 
-Week 2 adds proof and depth: Supabase schema, RLS, and admin login, `/epiphany` in-site 50-page reader with `EPIPHANY-INDEX.md`, `/passport` chapter stamps, signature pad, and Chapter Card, and `/stories` longform chapters.
+Week 2 adds proof and depth: local admin login and browser persistence, `/epiphany` in-site 50-page reader with `EPIPHANY-INDEX.md`, `/passport` chapter stamps, signature pad, and Chapter Card, and `/stories` longform chapters.
 
 Week 3 finishes participation and polish: Margin Wall and moderation, 404 page, Behind the Book credit, Lighthouse, accessibility, and IG WebView passes, and the award submission kit.
 
-Definition of done for each route: renders cleanly at 320-1440px, zero dead links, zero placeholders, reduced-motion fallback, real data from `snapshot.json` or Supabase, passes axe, and copy passes `$unslop`.
+Definition of done for each route: renders cleanly at 320-1440px, zero dead links, zero placeholders, reduced-motion fallback, real data from `snapshot.json` and browser storage, passes axe, and copy passes `$unslop`.
 
 ## 10. Launch gates and risks
 

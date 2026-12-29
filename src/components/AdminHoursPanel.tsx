@@ -3,7 +3,6 @@ import { Link } from 'react-router-dom';
 import {
   ArrowUpRight,
   Check,
-  CloudUpload,
   Copy,
   Download,
   FileSpreadsheet,
@@ -19,13 +18,12 @@ import {
 import {
   CORRECTIONS_UPDATED_EVENT,
   deleteCorrectionRequest,
-  fetchCorrectionsFromSupabase,
   loadCorrectionRequests,
-  subscribeCorrectionsRemote,
   updateCorrectionRequestStatus,
   type CorrectionRequest,
   type CorrectionStatus,
 } from '@/lib/corrections';
+import { subscribeLocalUpdate } from '@/lib/local-sync';
 import {
   AICTE_TARGET_POINTS,
   DEFAULT_EVENT_COLUMNS,
@@ -34,24 +32,17 @@ import {
   DLLE_TARGET_HOURS,
   MEMBER_SESSION_KEY,
   ROSTER_BROADCAST_CHANNEL,
-  deleteMemberFromSupabase,
-  fetchRosterFromSupabase,
   formatPts,
   getMemberAictePts,
   getMemberEventHours,
   getMemberTotalHours,
-  getSupabaseAdminSession,
   hoursToAictePoints,
   loadEventColumns,
   loadMemberRoster,
-  mergeRosterByTimestamp,
-  notifyMembersUpdatedRemote,
+  notifyMembersUpdatedLocal,
   saveEventColumns,
   saveMemberRoster,
   setMemberEventHours,
-  syncRosterToSupabase,
-  upsertEventColumnsToSupabase,
-  upsertMembersToSupabase,
   type ActivityCategory,
   type MemberActivity,
   type MemberProfile,
@@ -60,7 +51,6 @@ import {
 } from '@/data/memberPortal';
 import { useSiteContent } from '@/lib/cms-store';
 import { generateReadablePassword, generateSalt, hashMemberPassword } from '@/lib/auth-hash';
-import { getSupabaseClient, isSupabaseConfigured } from '@/lib/supabase';
 import { cn } from '@/lib/utils';
 
 const ACTIVITY_CATEGORIES: ActivityCategory[] = [
@@ -129,20 +119,8 @@ export function AdminHoursPanel() {
 
   const [statusNote, setStatusNote] = useState<string | null>(null);
   const [issuedCred, setIssuedCred] = useState<IssuedCredentialBanner | null>(null);
-  const [syncBusy, setSyncBusy] = useState(false);
-  const [sbAdminActive, setSbAdminActive] = useState(false);
-  const [sbAdminEmail, setSbAdminEmail] = useState<string | null>(null);
-  const [showSbConnect, setShowSbConnect] = useState(false);
-  const [sbEmailInput, setSbEmailInput] = useState('');
-  const [sbPassInput, setSbPassInput] = useState('');
-  const [sbConnectBusy, setSbConnectBusy] = useState(false);
-  const [sbConnectError, setSbConnectError] = useState<string | null>(null);
-  const [autoSyncState, setAutoSyncState] = useState<'idle' | 'syncing' | 'synced' | 'error'>('idle');
-  const [autoSyncError, setAutoSyncError] = useState<string | null>(null);
   const rosterRef = useRef<MemberProfile[]>(roster);
   const columnsRef = useRef<SheetEventColumn[]>(columns);
-  const pendingUpsertsRef = useRef<Map<string, MemberProfile>>(new Map());
-  const flushTimerRef = useRef<number | null>(null);
 
   useEffect(() => {
     rosterRef.current = roster;
@@ -152,7 +130,7 @@ export function AdminHoursPanel() {
     columnsRef.current = columns;
   }, [columns]);
 
-  // Keep Admin panel synced if another tab updates the roster (BroadcastChannel never fires in sender tab)
+  // Keep Admin panel synced if another tab updates the roster or corrections
   useEffect(() => {
     const syncCrossTab = () => {
       const freshRoster = loadMemberRoster();
@@ -172,97 +150,13 @@ export function AdminHoursPanel() {
     } catch {
       ch = null;
     }
+    const unsubMember = subscribeLocalUpdate('member-updated', syncCrossTab);
     return () => {
       window.removeEventListener('storage', syncCrossTab);
       ch?.close();
+      unsubMember();
     };
   }, []);
-
-  // On mount & whenever Supabase auth state changes: keep Admin panel live-synced automatically
-  useEffect(() => {
-    if (!isSupabaseConfigured) return;
-    const client = getSupabaseClient();
-    if (!client) return;
-    let active = true;
-
-    const hydrateRemote = async () => {
-      const session = await getSupabaseAdminSession();
-      if (!active) return;
-      setSbAdminActive(session.hasSession);
-      setSbAdminEmail(session.email);
-      if (!session.hasSession) return;
-
-      const [remote] = await Promise.all([
-        fetchRosterFromSupabase(),
-        fetchCorrectionsFromSupabase(),
-      ]);
-      if (!active) return;
-      if (!remote.ok) {
-        setAutoSyncState('error');
-        setAutoSyncError(remote.error);
-        return;
-      }
-      if (remote.columns.length > 0) {
-        columnsRef.current = remote.columns;
-        setColumns(remote.columns);
-        saveEventColumns(remote.columns);
-        setActiveColId((cur) => (remote.columns.some((c) => c.id === cur) ? cur : remote.columns[0].id));
-      }
-      if (remote.members.length > 0) {
-        rosterRef.current = remote.members;
-        setRoster(remote.members);
-        saveMemberRoster(remote.members);
-        setAutoSyncState('synced');
-        setStatusNote(`Loaded ${remote.members.length} live member records from Supabase.`);
-      } else {
-        setStatusNote(
-          'Supabase ewt_members is currently empty. Click "Sync all to Supabase" once to push your 153-member roster live.',
-        );
-      }
-    };
-
-    void hydrateRemote();
-    const { data: authSub } = client.auth.onAuthStateChange((event, session) => {
-      if (!active) return;
-      setSbAdminActive(Boolean(session?.user));
-      setSbAdminEmail(session?.user?.email ?? null);
-      if (event === 'SIGNED_IN') {
-        void hydrateRemote();
-      }
-    });
-
-    return () => {
-      active = false;
-      authSub.subscription.unsubscribe();
-      if (flushTimerRef.current !== null) window.clearTimeout(flushTimerRef.current);
-    };
-  }, []);
-
-  function queueSupabaseMemberUpsert(membersToSync: MemberProfile[]) {
-    if (!sbAdminActive || membersToSync.length === 0) return;
-    for (const m of membersToSync) {
-      pendingUpsertsRef.current.set(memberKey(m), m);
-    }
-    setAutoSyncState('syncing');
-    setAutoSyncError(null);
-    if (flushTimerRef.current !== null) window.clearTimeout(flushTimerRef.current);
-    flushTimerRef.current = window.setTimeout(async () => {
-      const batch = Array.from(pendingUpsertsRef.current.values());
-      pendingUpsertsRef.current.clear();
-      flushTimerRef.current = null;
-      if (batch.length === 0) return;
-      const res = await upsertMembersToSupabase(batch);
-      if (res.ok) {
-        setAutoSyncState('synced');
-        setAutoSyncError(null);
-        void notifyMembersUpdatedRemote(batch.map((m) => memberKey(m)));
-      } else {
-        setAutoSyncState('error');
-        setAutoSyncError(res.error);
-        setStatusNote(`Supabase auto-sync failed: ${res.error}`);
-      }
-    }, 350);
-  }
 
   // Add member modal/drawer
   const [showAddMember, setShowAddMember] = useState(false);
@@ -299,9 +193,7 @@ export function AdminHoursPanel() {
     const sync = () => setCorrections(loadCorrectionRequests());
     window.addEventListener(CORRECTIONS_UPDATED_EVENT, sync);
     window.addEventListener('storage', sync);
-    const unsubCorr = subscribeCorrectionsRemote(() => {
-      void fetchCorrectionsFromSupabase();
-    });
+    const unsubCorr = subscribeLocalUpdate('corrections-updated', sync);
     return () => {
       window.removeEventListener(CORRECTIONS_UPDATED_EVENT, sync);
       window.removeEventListener('storage', sync);
@@ -343,11 +235,11 @@ export function AdminHoursPanel() {
       setStatusNote(note);
     }
     if (changedMembers && changedMembers.length > 0) {
-      queueSupabaseMemberUpsert(changedMembers);
+      notifyMembersUpdatedLocal(changedMembers.map((m) => memberKey(m)));
     }
   }
 
-  function commitColumns(next: SheetEventColumn[], note?: string, syncRemote = true) {
+  function commitColumns(next: SheetEventColumn[], note?: string) {
     columnsRef.current = next;
     setColumns(next);
     const saved = saveEventColumns(next);
@@ -355,19 +247,6 @@ export function AdminHoursPanel() {
       setStatusNote(saved.error);
     } else if (note) {
       setStatusNote(note);
-    }
-    if (syncRemote && sbAdminActive) {
-      setAutoSyncState('syncing');
-      upsertEventColumnsToSupabase(next).then((res) => {
-        if (res.ok) {
-          setAutoSyncState('synced');
-          setAutoSyncError(null);
-        } else {
-          setAutoSyncState('error');
-          setAutoSyncError(res.error);
-          setStatusNote(`Supabase column sync failed: ${res.error}`);
-        }
-      });
     }
   }
 
@@ -577,11 +456,7 @@ export function AdminHoursPanel() {
     const key = memberKey(m);
     const next = rosterRef.current.filter((x) => memberKey(x) !== key);
     commitRoster(next, `Removed ${m.name} from roster.`);
-    if (sbAdminActive && m.username) {
-      deleteMemberFromSupabase(m.username).then((res) => {
-        if (!res.ok) setStatusNote(`Removed locally, but Supabase delete failed: ${res.error}`);
-      });
-    }
+    notifyMembersUpdatedLocal([key]);
     setCheckedKeys((prev) => prev.filter((k) => k !== key));
     if (selectedUsername === key) {
       setSelectedUsername(next[0] ? memberKey(next[0]) : '');
@@ -721,136 +596,14 @@ export function AdminHoursPanel() {
     setStatusNote(`Exported full ${roster.length}-member × ${columns.length}-event matrix CSV.`);
   }
 
-  async function handleConnectSupabase(e: FormEvent) {
-    e.preventDefault();
-    const client = getSupabaseClient();
-    if (!client) {
-      setSbConnectError('Supabase is not configured in this build.');
-      return;
-    }
-    setSbConnectBusy(true);
-    setSbConnectError(null);
-    try {
-      const { data, error } = await client.auth.signInWithPassword({
-        email: sbEmailInput.trim(),
-        password: sbPassInput,
-      });
-      if (error || !data.user) {
-        setSbConnectError(error?.message ?? 'Invalid Supabase email or password.');
-        return;
-      }
-      const { data: profile } = await client
-        .from('profiles')
-        .select('role')
-        .eq('id', data.user.id)
-        .single();
-      if (!profile || !['admin', 'faculty'].includes(profile.role)) {
-        await client.auth.signOut();
-        setSbConnectError('This account does not have admin or faculty role in public.profiles.');
-        return;
-      }
-      setSbAdminActive(true);
-      setSbAdminEmail(data.user.email ?? sbEmailInput.trim());
-      setShowSbConnect(false);
-      setSbPassInput('');
-      setAutoSyncError(null);
-      setAutoSyncState('syncing');
-      const remote = await fetchRosterFromSupabase();
-      if (remote.ok && remote.members.length > 0) {
-        const { merged, toPush } = mergeRosterByTimestamp(remote.members, rosterRef.current);
-        rosterRef.current = merged;
-        setRoster(merged);
-        saveMemberRoster(merged);
-        if (remote.columns.length > 0 && columnsRef.current.length === 0) {
-          columnsRef.current = remote.columns;
-          setColumns(remote.columns);
-          saveEventColumns(remote.columns);
-        }
-        if (toPush.length > 0) {
-          const pushRes = await upsertMembersToSupabase(toPush);
-          if (!pushRes.ok) {
-            setAutoSyncState('error');
-            setAutoSyncError(pushRes.error);
-            setStatusNote(`Connected, but pushing ${toPush.length} newer edit(s) failed: ${pushRes.error}`);
-            return;
-          }
-          void notifyMembersUpdatedRemote(toPush.map((m) => memberKey(m)));
-        }
-        const colRes = await upsertEventColumnsToSupabase(columnsRef.current);
-        if (!colRes.ok) {
-          setAutoSyncState('error');
-          setAutoSyncError(colRes.error);
-          setStatusNote(`Connected, but column sync failed: ${colRes.error}`);
-          return;
-        }
-        setAutoSyncState('synced');
-        setStatusNote(
-          toPush.length > 0
-            ? `Connected as ${data.user.email}. Merged ${merged.length} live records and pushed ${toPush.length} newer local edit(s) to Supabase.`
-            : `Connected as ${data.user.email}. Loaded ${merged.length} latest live records from Supabase.`,
-        );
-      } else {
-        const syncRes = await syncRosterToSupabase(rosterRef.current, columnsRef.current);
-        if (syncRes.ok) {
-          setAutoSyncState('synced');
-          setStatusNote(`Connected as ${data.user.email} and synced ${syncRes.count} members + ${columnsRef.current.length} event columns live to Supabase.`);
-          void notifyMembersUpdatedRemote(rosterRef.current.map((m) => memberKey(m)));
-        } else {
-          setAutoSyncState('error');
-          setAutoSyncError(syncRes.error);
-          setStatusNote(`Connected, but sync failed: ${syncRes.error}`);
-        }
-      }
-    } finally {
-      setSbConnectBusy(false);
-    }
-  }
-
-  async function handleSyncSupabase() {
-    if (!sbAdminActive) {
-      setShowSbConnect(true);
-      setSbConnectError(null);
-      setAutoSyncState('idle');
-      setAutoSyncError(null);
-      setStatusNote(
-        'Enter your Supabase admin email & password above to authorize live writes to ewt_event_columns and ewt_members.',
-      );
-      return;
-    }
-    setSyncBusy(true);
-    setAutoSyncState('syncing');
-    try {
-      const res = await syncRosterToSupabase(rosterRef.current, columnsRef.current);
-      if (res.ok) {
-        setAutoSyncState('synced');
-        setAutoSyncError(null);
-        setStatusNote(`Synced ${res.count} members and ${columnsRef.current.length} event columns live to Supabase.`);
-        void notifyMembersUpdatedRemote(['*']);
-      } else {
-        setAutoSyncState('error');
-        setAutoSyncError(res.error);
-        const isRls = /row-level security/i.test(res.error);
-        if (isRls) {
-          setShowSbConnect(true);
-          setStatusNote(
-            'RLS blocked write: confirm your Supabase user has role "admin" or "faculty" in public.profiles.',
-          );
-        } else {
-          setStatusNote(`Sync failed: ${res.error}`);
-        }
-      }
-    } finally {
-      setSyncBusy(false);
-    }
-  }
-
   function handleResetSeed() {
     setCheckedKeys([]);
-    commitColumns(DEFAULT_EVENT_COLUMNS, undefined, false);
+    commitColumns(DEFAULT_EVENT_COLUMNS);
     commitRoster(
       DEFAULT_MEMBER_ROSTER,
-      'Roster reset to the official Google Sheet seed (153 members, 22 events). Click "Sync all to Supabase" to overwrite remote DB.',
+      'Roster reset to the official Google Sheet seed (153 members, 22 events).',
     );
+    notifyMembersUpdatedLocal(['*']);
     setActiveColId(DEFAULT_EVENT_COLUMNS[0].id);
     setSelectedUsername(DEFAULT_MEMBER_ROSTER[0]?.username ?? '');
   }
@@ -939,17 +692,6 @@ export function AdminHoursPanel() {
               <Download className="h-3.5 w-3.5" aria-hidden="true" />
               <span>Export matrix CSV</span>
             </button>
-            {isSupabaseConfigured && (
-              <button
-                type="button"
-                disabled={syncBusy}
-                onClick={handleSyncSupabase}
-                className="inline-flex min-h-[40px] items-center gap-1.5 rounded-full bg-coral px-4 font-mono-label text-[12.5px] font-semibold text-espresso hover:bg-coral-hover disabled:opacity-60"
-              >
-                <CloudUpload className="h-3.5 w-3.5" aria-hidden="true" />
-                <span>{syncBusy ? 'Syncing…' : 'Sync all to Supabase'}</span>
-              </button>
-            )}
             <button
               type="button"
               onClick={handleResetSeed}
@@ -961,92 +703,13 @@ export function AdminHoursPanel() {
           </div>
         </div>
 
-        {/* Live Sync Status Strip */}
-        <div
-          className={cn(
-            'mt-3 flex flex-wrap items-center justify-between gap-2 rounded-[14px] px-4 py-2 text-[12.5px]',
-            autoSyncState === 'error'
-              ? 'bg-coral/25 text-espresso'
-              : sbAdminActive
-                ? 'bg-sage-chip/20 text-espresso'
-                : 'bg-mustard/25 text-espresso',
-          )}
-        >
+        {/* Local Sync Status Strip */}
+        <div className="mt-3 flex flex-wrap items-center gap-2 rounded-[14px] bg-sage-chip/20 px-4 py-2 text-[12.5px] text-espresso">
           <span className="inline-flex items-center gap-2 font-medium">
-            <span
-              className={cn(
-                'h-2 w-2 rounded-full',
-                autoSyncState === 'error'
-                  ? 'bg-stamp-ink'
-                  : autoSyncState === 'syncing'
-                    ? 'bg-mustard'
-                    : sbAdminActive
-                      ? 'bg-sage-chip'
-                      : 'bg-coral',
-              )}
-              aria-hidden="true"
-            />
-            {autoSyncState === 'error'
-              ? `Auto-sync error: ${autoSyncError ?? 'Could not save to Supabase.'}`
-              : autoSyncState === 'syncing'
-                ? 'Auto-syncing hours live to Supabase…'
-                : sbAdminActive
-                  ? `Auto-sync live${sbAdminEmail ? ` (${sbAdminEmail})` : ''}: every hour edit saves instantly to Supabase for all members.`
-                  : 'Local browser only: connect your Supabase admin email so hour edits sync live to every member device.'}
+            <span className="h-2 w-2 rounded-full bg-sage-chip" aria-hidden="true" />
+            Local browser storage: every hour edit saves instantly and syncs across open tabs on this device.
           </span>
-          {!sbAdminActive && isSupabaseConfigured && (
-            <button
-              type="button"
-              onClick={() => setShowSbConnect((v) => !v)}
-              className="inline-flex min-h-[30px] items-center rounded-full bg-espresso px-3 text-[12px] font-semibold text-cream transition-colors hover:bg-coral hover:text-espresso"
-            >
-              {showSbConnect ? 'Hide login' : 'Connect Supabase'}
-            </button>
-          )}
         </div>
-
-        {/* Inline Supabase Admin Auth drawer so you can authorize live writes without signing out */}
-        {showSbConnect && !sbAdminActive && isSupabaseConfigured && (
-          <form
-            onSubmit={handleConnectSupabase}
-            className="mt-3 flex flex-wrap items-end gap-2.5 rounded-[16px] border border-espresso/15 bg-cream p-4"
-          >
-            <label className="flex min-w-[200px] flex-1 flex-col gap-1 text-[12px] font-medium text-ink-2">
-              Supabase Admin Email
-              <input
-                type="email"
-                required
-                value={sbEmailInput}
-                onChange={(e) => setSbEmailInput(e.target.value)}
-                placeholder="admin@tcet.edu.in"
-                className="min-h-[38px] rounded-[10px] border border-espresso/20 bg-white px-3 text-[13.5px] text-espresso"
-              />
-            </label>
-            <label className="flex min-w-[180px] flex-1 flex-col gap-1 text-[12px] font-medium text-ink-2">
-              Password
-              <input
-                type="password"
-                required
-                value={sbPassInput}
-                onChange={(e) => setSbPassInput(e.target.value)}
-                placeholder="Supabase password"
-                className="min-h-[38px] rounded-[10px] border border-espresso/20 bg-white px-3 text-[13.5px] text-espresso"
-              />
-            </label>
-            <button
-              type="submit"
-              disabled={sbConnectBusy}
-              className="inline-flex min-h-[38px] items-center rounded-full bg-espresso px-4 text-[12.5px] font-semibold text-cream hover:bg-coral hover:text-espresso disabled:opacity-60"
-            >
-              {sbConnectBusy ? 'Connecting…' : 'Connect & sync all'}
-            </button>
-            {sbConnectError && (
-              <p role="alert" className="w-full text-[12.5px] font-medium text-stamp-ink">
-                {sbConnectError}
-              </p>
-            )}
-          </form>
-        )}
 
         {/* Status or Issued Credentials Banner */}
         {issuedCred && (

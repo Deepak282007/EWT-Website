@@ -1,7 +1,7 @@
 import { SHEET_EVENT_COLUMNS, SEED_MEMBER_ROSTER, type SheetEventColumn } from '@/data/memberRosterSeed';
 import { UPCOMING_MEMBER_EVENTS, type UpcomingMemberEvent } from '@/data/upcomingEvents';
 import { generateSalt, hashMemberPassword } from '@/lib/auth-hash';
-import { getSupabaseClient, isSupabaseConfigured } from '@/lib/supabase';
+import { broadcastLocalUpdate, subscribeLocalUpdate } from '@/lib/local-sync';
 
 export type ActivityCategory =
   | 'School Visits'
@@ -42,7 +42,7 @@ export interface MemberProfile {
   activities: MemberActivity[];
   updatedAt?: string;
   sessionToken?: string;
-  source?: 'supabase' | 'local';
+  source?: 'local';
 }
 
 export type { SheetEventColumn, UpcomingMemberEvent };
@@ -70,8 +70,6 @@ export const EVENT_COLUMNS_KEY = 'ewt_event_columns_v1';
 export const MEMBER_SESSION_KEY = 'ewt_member_session_v2';
 export const ROSTER_UPDATED_EVENT = 'ewt-roster-updated';
 export const ROSTER_BROADCAST_CHANNEL = 'ewt-roster-sync';
-export const ROSTER_REALTIME_CHANNEL = 'ewt-member-sync-live';
-const SEED_EPOCH_ISO = '2026-01-01T00:00:00.000Z';
 
 function broadcastRosterUpdate(): void {
   if (typeof window === 'undefined') return;
@@ -158,7 +156,6 @@ export function findMemberByIdentity(
 
 /**
  * Resolves the freshest member record between the authenticated session and the local roster.
- * Never allows the stale static seed to overwrite a live Supabase login record.
  */
 export function resolveActiveMember(
   sessionMember: MemberProfile | null,
@@ -185,8 +182,7 @@ export function resolveActiveMember(
   if (sessionTs > rosterTs) {
     return sessionMember;
   }
-  // Equal/missing timestamps: preserve live Supabase login over static seed
-  if (sessionMember.source === 'supabase' || Boolean(sessionMember.sessionToken)) {
+  if (Boolean(sessionMember.sessionToken)) {
     return sessionMember;
   }
   return rosterMatch;
@@ -211,7 +207,7 @@ export function isSameMemberSnapshot(a: MemberProfile | null, b: MemberProfile):
   return JSON.stringify(a.activities) === JSON.stringify(b.activities);
 }
 
-/** Merges remote Supabase rows with local rows by updatedAt (newest wins; never lets stale local seed clobber remote). */
+/** Merges two roster snapshots by updatedAt (newest wins). */
 export function mergeRosterByTimestamp(
   remoteMembers: MemberProfile[],
   localMembers: MemberProfile[],
@@ -243,10 +239,7 @@ export function mergeRosterByTimestamp(
   };
 }
 
-export const isStrictSupabaseAuth =
-  isSupabaseConfigured && import.meta.env.VITE_DISABLE_LOCAL_SEED === 'true';
-
-/** Authenticates a member strictly via Supabase RPC first when configured; falls back to local seed only if strict mode is off. */
+/** Authenticates a member against the local roster using the stored salted password hash. */
 export async function authenticateMember(
   identifier: string,
   password: string,
@@ -258,52 +251,6 @@ export async function authenticateMember(
     return { ok: false, error: 'Enter both your username and password.' };
   }
 
-  // 1. Always prefer live Supabase secure RPC when configured (source of truth for hours + rotated passwords)
-  if (isSupabaseConfigured) {
-    const sb = getSupabaseClient();
-    if (sb) {
-      try {
-        const { data, error } = await sb.rpc('ewt_member_login', {
-          p_identifier: cleanId,
-          p_password: cleanPw,
-        });
-        if (!error && data && typeof data === 'object') {
-          const remote = data as MemberProfile;
-          return {
-            ok: true,
-            member: {
-              ...remote,
-              source: 'supabase',
-              updatedAt: remote.updatedAt ?? new Date().toISOString(),
-            },
-          };
-        }
-        if (isStrictSupabaseAuth) {
-          return {
-            ok: false,
-            error: error
-              ? 'Could not reach member login service. Please try again.'
-              : 'Invalid username, email, or password.',
-          };
-        }
-        // If live Supabase explicitly rejected the login, don't fall back to stale static seed
-        if (!error && data === null) {
-          const localOnly = findMemberByIdentity(roster, cleanId);
-          const localEditTs = Date.parse(localOnly?.updatedAt ?? '') || 0;
-          const seedEpochTs = Date.parse(SEED_EPOCH_ISO);
-          if (!localOnly || localEditTs <= seedEpochTs) {
-            return { ok: false, error: 'Invalid username, email, or password.' };
-          }
-        }
-      } catch {
-        if (isStrictSupabaseAuth) {
-          return { ok: false, error: 'Member login service is temporarily unavailable.' };
-        }
-      }
-    }
-  }
-
-  // 2. Local roster fallback (disabled automatically when VITE_DISABLE_LOCAL_SEED=true)
   const localMatch = findMemberByIdentity(roster, cleanId);
   if (localMatch && localMatch.passwordHash && localMatch.passwordSalt) {
     const computed = await hashMemberPassword(cleanPw, localMatch.passwordSalt);
@@ -318,7 +265,7 @@ export async function authenticateMember(
   return { ok: false, error: 'Incorrect password. Passwords are case-sensitive (format: Ewt-AB12-CD34).' };
 }
 
-/** Verifies the member's current password and rotates it via Supabase RPC (or local SHA-256 hash when strict mode is off). */
+/** Verifies the member's current password and rotates the local salted SHA-256 hash. */
 export async function changeMemberPassword(
   identifier: string,
   currentPassword: string,
@@ -339,46 +286,13 @@ export async function changeMemberPassword(
     return { ok: false, error: 'Choose a new password different from your current one.' };
   }
 
-  // 1. Call Supabase RPC directly when configured so Supabase-only members can rotate passwords
-  let remoteChanged = false;
-  if (isSupabaseConfigured) {
-    const sb = getSupabaseClient();
-    if (sb) {
-      try {
-        const { data, error } = await sb.rpc('ewt_member_change_password', {
-          p_identifier: cleanId,
-          p_current_password: cleanCurrent,
-          p_new_password: cleanNext,
-        });
-        if (!error && data === true) {
-          remoteChanged = true;
-        } else if (isStrictSupabaseAuth) {
-          return {
-            ok: false,
-            error: 'Current password is incorrect or account was not found.',
-          };
-        }
-      } catch {
-        if (isStrictSupabaseAuth) {
-          return { ok: false, error: 'Password service is temporarily unavailable.' };
-        }
-      }
-    }
-  }
-
-  if (remoteChanged && isStrictSupabaseAuth) {
-    return { ok: true, updatedRoster: roster };
-  }
-
   const localMatch = findMemberByIdentity(roster, cleanId);
   if (!localMatch || !localMatch.passwordHash || !localMatch.passwordSalt) {
-    if (remoteChanged) return { ok: true, updatedRoster: roster };
     return { ok: false, error: 'Member record not found on this device. Ask an EWT Admin to reset your password.' };
   }
 
   const computedCurrent = await hashMemberPassword(cleanCurrent, localMatch.passwordSalt);
   if (computedCurrent !== localMatch.passwordHash) {
-    if (remoteChanged) return { ok: true, updatedRoster: roster };
     return { ok: false, error: 'Your current password is incorrect.' };
   }
 
@@ -393,6 +307,7 @@ export async function changeMemberPassword(
   );
 
   saveMemberRoster(updatedRoster);
+  notifyMembersUpdatedLocal([cleanId]);
   return { ok: true, updatedRoster };
 }
 
@@ -424,7 +339,7 @@ export function saveEventColumns(
       ok: false,
       error:
         err instanceof Error && err.name === 'QuotaExceededError'
-          ? 'Browser storage is full. Sign in with Supabase Admin or clear old CMS draft images so changes save.'
+          ? 'Browser storage is full. Clear old uploaded media or CMS drafts so changes save.'
           : 'Could not save event columns locally.',
     };
   }
@@ -458,278 +373,31 @@ export function saveMemberRoster(
       ok: false,
       error:
         err instanceof Error && err.name === 'QuotaExceededError'
-          ? 'Browser storage is full: member hours were NOT saved locally. Connect Supabase Admin or free storage.'
+          ? 'Browser storage is full: member hours were NOT saved locally. Free browser storage and try again.'
           : 'Could not save member roster locally.',
     };
   }
 }
 
-function toMemberRow(m: MemberProfile) {
-  return {
-    username: m.username ?? m.email.split('@')[0],
-    sr_no: m.srNo ?? 0,
-    password_salt: m.passwordSalt ?? '',
-    password_hash: m.passwordHash ?? '',
-    name: m.name,
-    email: m.email,
-    roll_no: m.rollNo,
-    class_div: m.classDiv ?? m.branchYear,
-    branch_year: m.branchYear,
-    role_type: m.roleType ?? 'Member',
-    position: m.position ?? 'EWT Volunteer',
-    dlle_project: m.dlleProject,
-    previous_aicte_pts: Number(m.previousAictePts) || 0,
-    faculty_signed_off: Boolean(m.facultySignedOff),
-    report_submitted: Boolean(m.reportSubmitted),
-    activities: m.activities,
-    updated_at: m.updatedAt ?? SEED_EPOCH_ISO,
-  };
+/** Broadcasts a lightweight non-PII ping so open member tabs refresh instantly after an Admin edit. */
+export function notifyMembersUpdatedLocal(usernames: string[]): void {
+  if (usernames.length === 0) return;
+  broadcastLocalUpdate('member-updated', {
+    usernames: usernames.map((u) => u.toLowerCase()),
+    at: Date.now(),
+  });
 }
 
-function fromMemberRow(row: Record<string, unknown>): MemberProfile {
-  return {
-    srNo: typeof row.sr_no === 'number' ? row.sr_no : undefined,
-    username: String(row.username ?? ''),
-    passwordSalt: typeof row.password_salt === 'string' ? row.password_salt : undefined,
-    passwordHash: typeof row.password_hash === 'string' ? row.password_hash : undefined,
-    name: String(row.name ?? ''),
-    email: String(row.email ?? ''),
-    rollNo: String(row.roll_no ?? ''),
-    classDiv: typeof row.class_div === 'string' ? row.class_div : undefined,
-    branchYear: String(row.branch_year ?? ''),
-    roleType: (row.role_type as MemberRoleType) ?? 'Member',
-    position: typeof row.position === 'string' ? row.position : undefined,
-    dlleProject: String(row.dlle_project ?? 'Education for All (EFA) · TCET-EWT'),
-    previousAictePts: Number(row.previous_aicte_pts) || 0,
-    facultySignedOff: Boolean(row.faculty_signed_off),
-    reportSubmitted: Boolean(row.report_submitted),
-    activities: Array.isArray(row.activities) ? (row.activities as MemberActivity[]) : [],
-    updatedAt: typeof row.updated_at === 'string' ? row.updated_at : undefined,
-    source: 'supabase',
-  };
-}
-
-function toColumnRow(c: SheetEventColumn, sortOrder: number) {
-  return {
-    id: c.id,
-    label: c.label,
-    event_date: c.date,
-    category: c.category,
-    source: c.source,
-    sort_order: sortOrder,
-    updated_at: new Date().toISOString(),
-  };
-}
-
-function fromColumnRow(row: Record<string, unknown>): SheetEventColumn {
-  return {
-    id: String(row.id ?? ''),
-    label: String(row.label ?? ''),
-    date: String(row.event_date ?? ''),
-    category: (row.category as ActivityCategory) ?? 'Campus Drives',
-    source: String(row.source ?? 'Admin sheet'),
-  };
-}
-
-export async function getSupabaseAdminSession(): Promise<{
-  hasSession: boolean;
-  email: string | null;
-}> {
-  const sb = getSupabaseClient();
-  if (!sb) return { hasSession: false, email: null };
-  try {
-    const { data } = await sb.auth.getSession();
-    const user = data.session?.user;
-    return { hasSession: Boolean(user), email: user?.email ?? null };
-  } catch {
-    return { hasSession: false, email: null };
-  }
-}
-
-export async function fetchRosterFromSupabase(): Promise<
-  | { ok: true; members: MemberProfile[]; columns: SheetEventColumn[] }
-  | { ok: false; error: string }
-> {
-  const sb = getSupabaseClient();
-  if (!sb) return { ok: false, error: 'Supabase is not configured.' };
-  try {
-    const [colRes, memRes] = await Promise.all([
-      sb.from('ewt_event_columns').select('*').order('sort_order', { ascending: true }),
-      sb.from('ewt_members').select('*').order('sr_no', { ascending: true }),
-    ]);
-    if (colRes.error) return { ok: false, error: colRes.error.message };
-    if (memRes.error) return { ok: false, error: memRes.error.message };
-    const columns = Array.isArray(colRes.data)
-      ? (colRes.data as Record<string, unknown>[]).map(fromColumnRow)
-      : [];
-    const members = Array.isArray(memRes.data)
-      ? (memRes.data as Record<string, unknown>[]).map(fromMemberRow)
-      : [];
-    return { ok: true, members, columns };
-  } catch (err) {
-    return { ok: false, error: err instanceof Error ? err.message : 'Failed to fetch from Supabase.' };
-  }
-}
-
-export async function upsertMembersToSupabase(
-  members: MemberProfile[],
-): Promise<{ ok: true; count: number } | { ok: false; error: string }> {
-  const sb = getSupabaseClient();
-  if (!sb) return { ok: false, error: 'Supabase is not configured.' };
-  if (members.length === 0) return { ok: true, count: 0 };
-  const rows = members.map(toMemberRow);
-  const chunkSize = 50;
-  for (let i = 0; i < rows.length; i += chunkSize) {
-    const { error } = await sb.from('ewt_members').upsert(rows.slice(i, i + chunkSize));
-    if (error) return { ok: false, error: error.message };
-  }
-  return { ok: true, count: rows.length };
-}
-
-export async function deleteMemberFromSupabase(
-  username: string,
-): Promise<{ ok: true } | { ok: false; error: string }> {
-  const sb = getSupabaseClient();
-  if (!sb) return { ok: false, error: 'Supabase is not configured.' };
-  const { error } = await sb.from('ewt_members').delete().eq('username', username);
-  if (error) return { ok: false, error: error.message };
-  return { ok: true };
-}
-
-export async function upsertEventColumnsToSupabase(
-  columns: SheetEventColumn[],
-): Promise<{ ok: true } | { ok: false; error: string }> {
-  const sb = getSupabaseClient();
-  if (!sb) return { ok: false, error: 'Supabase is not configured.' };
-  const { error } = await sb
-    .from('ewt_event_columns')
-    .upsert(columns.map((c, idx) => toColumnRow(c, idx)));
-  if (error) return { ok: false, error: error.message };
-  return { ok: true };
-}
-
-export async function syncRosterToSupabase(
-  roster: MemberProfile[],
-  columns: SheetEventColumn[],
-): Promise<{ ok: true; count: number } | { ok: false; error: string }> {
-  const sb = getSupabaseClient();
-  if (!sb) {
-    return {
-      ok: false,
-      error: 'Supabase is not configured. Export CSV or set VITE_SUPABASE_URL + VITE_SUPABASE_ANON_KEY.',
-    };
-  }
-  const colRes = await upsertEventColumnsToSupabase(columns);
-  if (!colRes.ok) return colRes;
-  return upsertMembersToSupabase(roster);
-}
-
-/** Fetches the latest member record using the opaque session token issued by ewt_member_login. */
-export async function refreshMemberFromSupabase(
-  sessionToken: string,
-): Promise<
-  | { ok: true; member: MemberProfile }
-  | { ok: false; expired?: boolean; unsupported?: boolean; error: string }
-> {
-  const sb = getSupabaseClient();
-  if (!sb) return { ok: false, unsupported: true, error: 'Supabase is not configured.' };
-  try {
-    const { data, error } = await sb.rpc('ewt_member_get_me', { p_token: sessionToken });
-    if (error) {
-      const msg = error.message || '';
-      const isMissing = error.code === 'PGRST202' || /could not find the function/i.test(msg);
-      return { ok: false, unsupported: isMissing, error: msg };
+/** Subscribes to non-PII member update pings across open tabs. */
+export function subscribeMemberUpdatesLocal(onUpdate: (usernames: string[]) => void): () => void {
+  return subscribeLocalUpdate('member-updated', (payload) => {
+    const list = (payload as { usernames?: unknown } | undefined)?.usernames;
+    if (Array.isArray(list)) {
+      onUpdate(list.map((v) => String(v).toLowerCase()));
+    } else {
+      onUpdate(['*']);
     }
-    if (!data || typeof data !== 'object') {
-      return { ok: false, expired: true, error: 'Session expired. Sign in again to refresh.' };
-    }
-    const remote = data as MemberProfile;
-    return {
-      ok: true,
-      member: {
-        ...remote,
-        sessionToken,
-        source: 'supabase',
-        updatedAt: remote.updatedAt ?? new Date().toISOString(),
-      },
-    };
-  } catch (err) {
-    return { ok: false, error: err instanceof Error ? err.message : 'Refresh failed.' };
-  }
-}
-
-export async function logoutMemberFromSupabase(sessionToken?: string): Promise<void> {
-  if (!sessionToken) return;
-  const sb = getSupabaseClient();
-  if (!sb) return;
-  try {
-    await sb.rpc('ewt_member_logout', { p_token: sessionToken });
-  } catch {
-    // best effort revoke
-  }
-}
-
-/**
- * Broadcasts a lightweight non-PII invalidation ping over Supabase Realtime so open member
- * phones immediately pull their latest record via ewt_member_get_me (no password or hour data sent).
- */
-export async function notifyMembersUpdatedRemote(usernames: string[]): Promise<void> {
-  const sb = getSupabaseClient();
-  if (!sb || usernames.length === 0) return;
-  try {
-    const channel = sb.channel(ROSTER_REALTIME_CHANNEL);
-    await new Promise<void>((resolve) => {
-      const timer = setTimeout(() => {
-        void sb.removeChannel(channel);
-        resolve();
-      }, 2000);
-      channel.subscribe((status) => {
-        if (status === 'SUBSCRIBED') {
-          void channel
-            .send({
-              type: 'broadcast',
-              event: 'member-updated',
-              payload: { usernames: usernames.map((u) => u.toLowerCase()), at: Date.now() },
-            })
-            .finally(() => {
-              clearTimeout(timer);
-              setTimeout(() => void sb.removeChannel(channel), 250);
-              resolve();
-            });
-        } else if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT') {
-          clearTimeout(timer);
-          void sb.removeChannel(channel);
-          resolve();
-        }
-      });
-    });
-  } catch {
-    // best effort realtime ping; 10s poll + focus refresh still catch updates
-  }
-}
-
-/** Subscribes to non-PII member update pings so open phones refresh instantly after an Admin edit. */
-export function subscribeMemberUpdatesRemote(onUpdate: (usernames: string[]) => void): () => void {
-  const sb = getSupabaseClient();
-  if (!sb) return () => undefined;
-  try {
-    const channel = sb
-      .channel(ROSTER_REALTIME_CHANNEL)
-      .on('broadcast', { event: 'member-updated' }, (msg) => {
-        const list = (msg?.payload as { usernames?: unknown } | undefined)?.usernames;
-        if (Array.isArray(list)) {
-          onUpdate(list.map((v) => String(v).toLowerCase()));
-        } else {
-          onUpdate(['*']);
-        }
-      })
-      .subscribe();
-    return () => {
-      void sb.removeChannel(channel);
-    };
-  } catch {
-    return () => undefined;
-  }
+  });
 }
 
 export const ROADMAP_LANES = [

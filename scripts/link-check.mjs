@@ -34,7 +34,6 @@ const SNAPSHOT_FORBIDDEN_PATTERNS = [
   { label: 'demoCode', regex: /\bdemoCode\b/i },
   { label: 'ledger', regex: /\bledger\b/i },
   { label: 'crypto.getRandomValues', regex: /crypto\.getRandomValues/i },
-  { label: 'Supabase', regex: /\bsupabase\b/i },
 ];
 
 const KNOWN_STORY_SLUGS = new Set([

@@ -1,6 +1,6 @@
 # Deploy The Open Book
 
-Every service used runs on a free tier.
+The site is fully frontend-only and deploys as a static build.
 
 ## 1. Static site (Cloudflare Pages)
 
@@ -12,20 +12,7 @@ npx wrangler pages deploy dist --project-name ewt-open-book
 ```
 Or connect the GitHub repo in the Cloudflare Pages dashboard with build command `npm run build` and output directory `dist`.
 
-The static build ships `public/data/snapshot.json`, so the site runs without a backend. Supabase is optional for live writes.
-
-## 2. Live data and writes (Supabase free)
-
-1. Create a free Supabase project.
-2. Run `supabase/schema.sql`, then `supabase/rls.sql`, in the SQL editor.
-3. Copy the project URL and anon key into `.env.local`:
-```
-VITE_SUPABASE_URL=https://your-project.supabase.co
-VITE_SUPABASE_ANON_KEY=your-anon-key
-```
-Never commit the `service_role` key or expose it in Vite env vars.
-4. Create the storage bucket and assign admin or faculty roles as described in `supabase/README.md`.
-5. Keep `photos.consent_verified = false` until written permission is filed. RLS blocks public reads unless both `consent_verified = true` and `published = true`.
+The static build ships `public/data/snapshot.json`, so the site runs without a backend. Admin and member edits saved in `/admin` and `/member` persist in the browser's `localStorage` and IndexedDB and sync across open tabs on the same device. To publish admin edits to every visitor permanently, download the JSON backup from `/admin` and replace `public/data/snapshot.json` or `public/data/site-content.json` before redeploying.
 
 ## 3. Magazine
 
@@ -47,5 +34,5 @@ node scripts/qa-smoke.mjs
 ```
 
 Manual checks before launch:
-- Collect written consent for school photos before flipping any `consent_verified` flag.
+- Collect written consent for school photos before publishing any blocked `/images/` path.
 - Confirm `tcetewt@gmail.com` inbox ownership.

@@ -31,7 +31,7 @@ Source is `https://kokonutui.com/r/signature-pad.json`, installed at `src/compon
 - `@fontsource/spectral`, `@fontsource-variable/public-sans`, `@fontsource/chivo-mono`, and `@fontsource/noto-sans-devanagari` (SIL OFL 1.1) self-host type
 - `sharp` (Apache 2.0) generates editorial hero and portrait crops
 - `pymupdf` compresses the PDF, fixes page 2, and renders 50 reader pages
-- Supabase free with RLS, Cloudflare Pages, Umami Cloud free, and Resend free handle optional infrastructure
+- Cloudflare Pages handles static hosting; browser localStorage and IndexedDB handle all live edits
 
 ## Skipped
 

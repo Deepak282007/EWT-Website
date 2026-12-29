@@ -1,15 +1,14 @@
 # The Open Book
 
-This repo builds the public website for the TCET-EWT Students' Chapter, A.Y. 2026-27. The site is a yearbook, drive calendar, magazine reader, and volunteer passport. It builds static and deploys to Cloudflare Pages with no backend required. Supabase is optional for live writes.
+This repo builds the public website for the TCET-EWT Students' Chapter, A.Y. 2026-27. The site is a yearbook, drive calendar, magazine reader, and volunteer passport. It builds static and deploys to Cloudflare Pages with no backend required. Admin and member edits persist in browser storage.
 
 ## What is in the repo
 
 | File or folder | Contents |
 | --- | --- |
 | `src/` | React 19 app with Vite, TypeScript strict, Tailwind v4, and React Router |
-| `supabase/schema.sql` | 10 tables: profiles, events, registrations, chapters, artifacts, notes, stamps, photos, epiphany_issues, epiphany_articles |
-| `supabase/rls.sql` | Row-level security policies |
-| `public/data/snapshot.json` | Committed public fallback so an idle Supabase never blocks a visitor |
+| `src/lib/local-sync.ts`, `src/lib/local-media.ts` | Browser-only cross-tab sync and IndexedDB media uploads |
+| `public/data/snapshot.json` | Committed public content baked into the static site |
 | `ewt_assets/epiphany/` | 50-page Epiphany Vol. 8.1 PDF, 85 extracted WebP images, image manifest, page index |
 | `ewt_assets/instagram/` | 35 images from `@tcet_ewt`: avatar, 10 highlight covers, 24 posts |
 | `scripts/` | `qa-smoke.mjs`, `link-check.mjs`, `audit.mjs` |
@@ -59,7 +58,7 @@ Or connect the GitHub repo in the Cloudflare Pages dashboard: build command `npm
 - `ARCHITECTURE.md` routes, data model, and build pipeline
 - `PRODUCT.md` what the product is and who it serves
 - `PRD.md` requirements and acceptance gates
-- `DEPLOY.md` how to deploy and set up Supabase
+- `DEPLOY.md` how to deploy the static site
 - `DESIGN.md` design system tokens and rules
 - `COPY-AUDIT.md`, `QA-REPORT.md`, `DESIGN-REVIEW.md`, `LIBRARY-SWEEP.md`, `FINAL-VISUAL-VERDICT.md`, `VISUAL-DIAGNOSIS.md`, `EWT-WEBSITE-PLAN.md` project records
 

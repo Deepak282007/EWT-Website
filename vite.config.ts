@@ -3,15 +3,10 @@ import react from '@vitejs/plugin-react';
 import tailwindcss from '@tailwindcss/vite';
 import path from 'node:path';
 
-const disableLocalSeed = process.env.VITE_DISABLE_LOCAL_SEED === 'true';
-
 export default defineConfig({
   plugins: [react(), tailwindcss()],
   resolve: {
     alias: {
-      ...(disableLocalSeed
-        ? { '@/data/memberRosterSeed': path.resolve(__dirname, 'src/data/memberRosterSeed.empty.ts') }
-        : {}),
       '@': path.resolve(__dirname, 'src'),
     },
   },
@@ -35,9 +30,6 @@ export default defineConfig({
           }
           if (id.includes('three')) {
             return 'three-vendor';
-          }
-          if (id.includes('@supabase')) {
-            return 'supabase-vendor';
           }
           if (id.includes('zod')) {
             return 'zod-vendor';

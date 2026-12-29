@@ -1,5 +1,6 @@
 import { clsx, type ClassValue } from 'clsx';
 import { twMerge } from 'tailwind-merge';
+import { isLocalMediaUrl, resolveLocalMediaUrl } from '@/lib/local-media';
 
 export function cn(...inputs: ClassValue[]): string {
   return twMerge(clsx(inputs));
@@ -18,6 +19,7 @@ export function moveListItem<T>(list: T[], index: number, dir: -1 | 1): T[] {
 export function resolveAssetUrl(value: string | null | undefined): string {
   const v = (value ?? '').trim();
   if (!v) return '';
+  if (isLocalMediaUrl(v)) return resolveLocalMediaUrl(v);
   if (/^(https?:|data:|blob:|\/)/i.test(v)) return v;
   return `/${v}`;
 }
@@ -293,11 +295,12 @@ export function getSafePublicImage(path: string | null | undefined): string | nu
   if (!path) return null;
   const basePath = path.split('?')[0] ?? path;
   if (VERIFIED_SAFE_IMAGES.has(basePath)) return path;
-  // Allow verified drive-archive assets, Supabase Storage HTTPS URLs, and uploaded WebP/JPEG data URLs.
+  if (isLocalMediaUrl(path)) return resolveLocalMediaUrl(path) || null;
   if (/^\/images\/(drive|team|portraits|brand|epiphany)\/[A-Za-z0-9._/-]+\.(webp|png|jpg|jpeg)(\?v=[A-Za-z0-9_-]+)?$/i.test(path)) {
     return path;
   }
   if (/^https:\/\/[^\s"'<>]+$/i.test(path)) return path;
+  if (/^blob:[^\s"'<>]+$/i.test(path)) return path;
   if (/^data:image\/(webp|jpeg|png);base64,[A-Za-z0-9+/=]+$/.test(path)) return path;
   return null;
 }

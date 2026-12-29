@@ -136,7 +136,7 @@
       "visible": "Real school visit photograph showing minors holding handwritten alphabet practice notebooks. Requires written school consent.",
       "consentRisk": "minors-present",
       "publish": false,
-      "cropHint": "Hold behind photos.consent_verified = true in Supabase RLS. Do not ship in static snapshot."
+      "cropHint": "Hold out of the static VERIFIED_SAFE_IMAGES whitelist until written school consent is recorded."
     },
     {
       "file": "public/images/p35_x2859.webp",
@@ -144,7 +144,7 @@
       "visible": "Real school visit photograph with school-age children visible at desks. Requires written school consent.",
       "consentRisk": "minors-present",
       "publish": false,
-      "cropHint": "Hold behind photos.consent_verified = true in Supabase RLS. Do not ship in static snapshot."
+      "cropHint": "Hold out of the static VERIFIED_SAFE_IMAGES whitelist until written school consent is recorded."
     },
     {
       "file": "public/images/p36_x2860.webp",
@@ -208,7 +208,7 @@
       "visible": "Real school visit group photograph with minors holding artwork in the front row. Requires written school consent.",
       "consentRisk": "minors-present",
       "publish": false,
-      "cropHint": "Hold behind photos.consent_verified = true in Supabase RLS. Do not ship in static snapshot."
+      "cropHint": "Hold out of the static VERIFIED_SAFE_IMAGES whitelist until written school consent is recorded."
     },
     {
       "file": "public/images/p40_x2892.webp",

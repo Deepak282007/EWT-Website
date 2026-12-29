@@ -23,29 +23,22 @@ This document describes how the site is built, how data flows, and where consent
 
 ## Data model
 
-Tables in `supabase/schema.sql`:
+Public content ships statically in `public/data/snapshot.json` and `public/data/site-content.json` (optional). Admin and member edits persist in browser storage:
 
-| Table | Public read rule | Write rule |
-| --- | --- | --- |
-| `profiles` | None | admin or faculty only |
-| `events` | `published = true` | admin or faculty |
-| `registrations` | admin or faculty | public insert |
-| `chapters` | `published = true AND consent_verified = true` | admin or faculty |
-| `artifacts` | `published = true AND consent_verified = true` | admin or faculty |
-| `notes` | `approved = true AND consent_verified = true` | public insert, moderated |
-| `stamps` | None | admin or faculty |
-| `photos` | `published = true AND consent_verified = true` | admin or faculty |
-| `epiphany_issues` | None | None |
-| `epiphany_articles` | None | None |
+| Store | Contents |
+| --- | --- |
+| `localStorage` | Published CMS, CMS drafts/revisions, admin snapshot draft, member roster, event columns, RSVPs, correction requests, admin and member sessions |
+| IndexedDB (`ewt_local_media`) | Uploaded images, videos, and PDFs with `ewt-media://<id>` URLs |
+| `BroadcastChannel` + `storage` events | Cross-tab live sync on the same device |
 
-`supabase/rls.sql` enables row-level security on every table.
+`src/lib/utils.ts` enforces the static image whitelist before rendering any `/images/...` path.
 
 ## Consent gate
 
 School photographs stay out of the public bundle until written consent is logged. Two layers enforce this:
 
 1. Static whitelist `VERIFIED_SAFE_IMAGES` in the build. `scripts/qa-smoke.mjs` checks that every referenced `/images/...` file exists and that blocked paths return null.
-2. Supabase RLS: public reads on `photos`, `artifacts`, and `chapters` require `published = true AND consent_verified = true`.
+2. Frontend `getSafePublicImage` rejects any `/images/...` path outside the whitelist.
 
 Regenerate the consent report:
 ```
@@ -70,4 +63,4 @@ Static build to Cloudflare Pages:
 npx wrangler pages deploy dist --project-name ewt-open-book
 ```
 
-Supabase is optional. The site ships `public/data/snapshot.json`, so routes render without a live database. Connect Supabase only when you need live RSVPs, join submissions, margin notes, passport stamps, or admin writes.
+The site ships `public/data/snapshot.json`, so every route renders without any backend. Admin and member edits stay on the device that made them; to publish them to all visitors, commit the downloaded JSON backup and redeploy.

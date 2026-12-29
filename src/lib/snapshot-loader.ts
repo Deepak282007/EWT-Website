@@ -1,7 +1,7 @@
 import { SnapshotSchema, type SnapshotData } from '@/types/snapshot';
 import { FALLBACK_SNAPSHOT } from '@/data/snapshot';
-import { notifyCmsUpdatedRemote, subscribeCmsUpdatesRemote } from '@/lib/cms-store';
-import { getSupabaseClient, isSupabaseConfigured } from '@/lib/supabase';
+import { notifyCmsUpdated, subscribeCmsUpdates } from '@/lib/cms-store';
+import { broadcastLocalUpdate, subscribeLocalUpdate } from '@/lib/local-sync';
 import { safeGetStorage, safeSetStorage } from '@/lib/utils';
 
 const DRAFT_KEY = 'ewt_admin_snapshot_v1';
@@ -10,47 +10,22 @@ const listeners = new Set<() => void>();
 
 let cachedSnapshot: SnapshotData | null = null;
 let inflight: Promise<SnapshotData> | null = null;
-let snapAutoTimer: ReturnType<typeof setTimeout> | null = null;
-let snapPending: SnapshotData | null = null;
-let snapRealtimeWired = false;
+let snapshotRealtimeWired = false;
 
-function ensureSnapshotRealtime() {
-  if (snapRealtimeWired || typeof window === 'undefined' || !isSupabaseConfigured) return;
-  snapRealtimeWired = true;
-  subscribeCmsUpdatesRemote('snapshot-updated', () => {
+function ensureSnapshotSync() {
+  if (snapshotRealtimeWired || typeof window === 'undefined') return;
+  snapshotRealtimeWired = true;
+  subscribeCmsUpdates('snapshot-updated', () => {
     cachedSnapshot = null;
     inflight = null;
-    void loadSnapshot(true);
+    broadcastLocalUpdate('snapshot-changed');
+    listeners.forEach((fn) => fn());
   });
 }
 
-function scheduleSnapshotAutoSync(cleaned: SnapshotData) {
-  if (!isSupabaseConfigured || typeof window === 'undefined') return;
-  snapPending = cleaned;
-  if (snapAutoTimer !== null) globalThis.clearTimeout(snapAutoTimer);
-  snapAutoTimer = globalThis.setTimeout(async () => {
-    const payload = snapPending;
-    snapPending = null;
-    snapAutoTimer = null;
-    if (!payload) return;
-    const sb = getSupabaseClient();
-    if (!sb) return;
-    try {
-      const { data: sessionData } = await sb.auth.getSession();
-      if (!sessionData.session?.user) return;
-      const { error } = await sb
-        .from('site_state')
-        .upsert({ key: SNAPSHOT_REMOTE_KEY, data: payload, updated_at: new Date().toISOString() });
-      if (!error) {
-        safeSetStorage(DRAFT_KEY, '');
-        cachedSnapshot = payload;
-        listeners.forEach((fn) => fn());
-        void notifyCmsUpdatedRemote('snapshot-updated');
-      }
-    } catch {
-      // keep local draft safely if offline
-    }
-  }, 700);
+function emitSnapshotChange() {
+  listeners.forEach((fn) => fn());
+  broadcastLocalUpdate('snapshot-changed');
 }
 
 export function loadDraft(): SnapshotData | null {
@@ -72,8 +47,8 @@ export function applySnapshot(data: unknown): { ok: true } | { ok: false; error:
   const cleaned = sanitizeSnapshot(parsed.data);
   cachedSnapshot = cleaned;
   safeSetStorage(DRAFT_KEY, JSON.stringify(parsed.data));
-  listeners.forEach((fn) => fn());
-  scheduleSnapshotAutoSync(cleaned);
+  emitSnapshotChange();
+  notifyCmsUpdated('snapshot-updated');
   return { ok: true };
 }
 
@@ -85,51 +60,30 @@ export async function resetSnapshot(): Promise<SnapshotData> {
   safeSetStorage(DRAFT_KEY, '');
   cachedSnapshot = null;
   inflight = null;
-  listeners.forEach((fn) => fn());
+  emitSnapshotChange();
+  notifyCmsUpdated('snapshot-updated');
   return loadSnapshot();
 }
 
-/** Publishes the current snapshot (magazine links, covers, shelf) to Supabase site_state so it goes live without a rebuild. */
+/** Publishes the current snapshot (magazine links, covers, shelf) to browser storage so edits go live without a rebuild. */
 export async function publishSnapshotToRemote(
   data?: SnapshotData,
 ): Promise<{ ok: true } | { ok: false; error: string }> {
   const candidate = data ?? loadDraft() ?? cachedSnapshot ?? FALLBACK_SNAPSHOT;
-  const parsed = SnapshotSchema.safeParse(candidate);
-  if (!parsed.success) {
-    return { ok: false, error: parsed.error.issues[0]?.message ?? 'Invalid snapshot data' };
-  }
-  const cleaned = sanitizeSnapshot(parsed.data);
-  if (isSupabaseConfigured) {
-    const sb = getSupabaseClient();
-    if (sb) {
-      const { error } = await sb
-        .from('site_state')
-        .upsert({ key: SNAPSHOT_REMOTE_KEY, data: cleaned, updated_at: new Date().toISOString() });
-      if (error) return { ok: false, error: error.message };
-      safeSetStorage(DRAFT_KEY, '');
-      cachedSnapshot = cleaned;
-      listeners.forEach((fn) => fn());
-      void notifyCmsUpdatedRemote('snapshot-updated');
-    }
-  }
-  return { ok: true };
+  return applySnapshot(candidate);
 }
 
-/** Removes the remote snapshot override so visitors fall back to the deployed public/data/snapshot.json. */
 export async function clearRemoteSnapshot(): Promise<void> {
-  if (!isSupabaseConfigured) return;
-  const sb = getSupabaseClient();
-  if (!sb) return;
-  try {
-    await sb.from('site_state').delete().eq('key', SNAPSHOT_REMOTE_KEY);
-  } catch {
-    // local reset still succeeds
-  }
+  // Local snapshot edits are cleared by resetSnapshot()
 }
 
 export function subscribeSnapshot(fn: () => void): () => void {
   listeners.add(fn);
-  return () => listeners.delete(fn);
+  const unsubscribe = subscribeLocalUpdate('snapshot-changed', () => fn());
+  return () => {
+    listeners.delete(fn);
+    unsubscribe();
+  };
 }
 
 const AWARENESS_PROGRAMME = {
@@ -170,7 +124,7 @@ function sanitizeSnapshot(data: SnapshotData): SnapshotData {
 }
 
 export async function loadSnapshot(forceRemote = false): Promise<SnapshotData> {
-  ensureSnapshotRealtime();
+  ensureSnapshotSync();
   if (!forceRemote && cachedSnapshot) return cachedSnapshot;
   if (!forceRemote && inflight) return inflight;
   const draft = forceRemote ? null : loadDraft();
@@ -180,29 +134,6 @@ export async function loadSnapshot(forceRemote = false): Promise<SnapshotData> {
   }
 
   inflight = (async () => {
-    if (isSupabaseConfigured) {
-      const sb = getSupabaseClient();
-      if (sb) {
-        try {
-          const { data, error } = await sb
-            .from('site_state')
-            .select('data')
-            .eq('key', SNAPSHOT_REMOTE_KEY)
-            .maybeSingle();
-          if (!error && data?.data) {
-            const parsed = SnapshotSchema.safeParse(data.data);
-            if (parsed.success) {
-              const cleaned = sanitizeSnapshot(parsed.data);
-              cachedSnapshot = cleaned;
-              listeners.forEach((fn) => fn());
-              return cleaned;
-            }
-          }
-        } catch {
-          // fall through to static snapshot.json
-        }
-      }
-    }
     try {
       const res = await fetch('/data/snapshot.json', { cache: 'no-cache' });
       if (!res.ok) return FALLBACK_SNAPSHOT;

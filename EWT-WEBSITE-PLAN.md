@@ -52,7 +52,7 @@ Live rubrics were checked on 26 Dec 2026 for Awwwards, Webby, Anthem, and CSSDA.
 | Webby content and structure | Voice and mental model | Volumes, chapters, and footnotes across a six-item top nav and Persona Router using `?path=`. |
 | Webby visual design and function | Inclusion and resilience | High-contrast ink on paper, semantic landmarks, static `snapshot.json` fallback so an idle database never blocks rendering. |
 | Webby interactivity | Participation | Chapter stamp book, contribution graph, local signature pad, moderated Margin Wall, and downloadable Chapter Card PNG. |
-| Anthem concept and impact | Defined need and proof | Structured learning for underprivileged students under UGC extension work, sourced `[p.xx]` citations, consent gate requiring `consent_verified = true` in Supabase RLS. |
+| Anthem concept and impact | Defined need and proof | Structured learning for underprivileged students under UGC extension work, sourced `[p.xx]` citations, consent gate enforced by the static `VERIFIED_SAFE_IMAGES` whitelist. |
 | Anthem capacity | Durability after handover | `/admin` console behind admin and faculty roles, static snapshot fallback, public repo credit. |
 | CSSDA UI, UX, innovation | Pixel craft and flow | Archival register forms, in-site 50-page flip reader, clear active navigation states, zero dead links. |
 
@@ -129,11 +129,11 @@ Confirmed leadership and contact facts from the PDF and orientation slide `p34_x
 - The Wada five municipal schools from 2017-2020 lack a public paper. Never conflate them with the separate DST-funded Katkari grant in Kambare, Wada, Palghar under PI Dr. Vinitkumar Dongre. `/wada` stays unpublished until names, dates, citations, and written consent arrive.
 - `100+ Events / 170+ Volunteers / 50+ Projects` came from an unverified student repo. Never publish them. Print verified counts only: 12 dated drives, 16 tentative calendar rows, 16 confirmed core roles, and 50 magazine pages.
 - Trishool 3.0 is confirmed at p.32, while Trishool 2.0 remains unverified. The Tiranga Rally at p.40 belongs to TSDW campus-wide programming.
-- Child photographs require written school consent logged with `consent_verified = true` in Supabase RLS and the static `VERIFIED_SAFE_IMAGES` list.
+- Child photographs require written school consent and are excluded by the static `VERIFIED_SAFE_IMAGES` list.
 
 ## Product routes and features
 
-The public site is static-first with optional Supabase writes. Top navigation carries six items: Our work, Stories, Calendar, Epiphany, About, and Join. Join is the primary button on desktop. Mobile uses a sticky four-item bottom bar with Work, Stories, Epiphany, and Join plus a full index drawer.
+The public site is static-first with browser-only admin and member writes. Top navigation carries six items: Our work, Stories, Calendar, Epiphany, About, and Join. Join is the primary button on desktop. Mobile uses a sticky four-item bottom bar with Work, Stories, Epiphany, and Join plus a full index drawer.
 
 | Route | What it contains | Key components |
 | --- | --- | --- |
@@ -145,7 +145,7 @@ The public site is static-first with optional Supabase writes. Top navigation ca
 | `/passport` | 10-chapter stamp book, odd-semester contribution graph, boarding-pass preview, local signature pad (`SignaturePad`), moderated Margin Wall composer, and 9:16 Chapter Card PNG export | `@kibo-ui/contribution-graph`, `@kokonutui/boarding-pass`, `@kokonutui/signature-pad`, `html-to-image` |
 | `/about`, `/team`, `/contact`, `/join` | UGC mandate, Future Scope five pillars, verbatim quotes from Soumili Das p.28 and Harsh Singh p.42, 5 faculty entries, 16 confirmed core roles split by group, 4-audience contact routing, 5-field join form saved locally with `mailto:tcetewt@gmail.com` handoff | `JoinForm`, `SourceChip` |
 | `/wada` | Holding page explaining that verified school names, dates, and consent are required before publication | static |
-| `/admin` | Protected console for events, chapters, moderation queue, and photo consent flags under `admin` and `faculty` roles | Supabase Auth and RLS |
+| `/admin` | Protected console for events, chapters, moderation queue, and photo consent flags | local admin session |
 | `404` | "This page hasn't been written yet. The next chapter needs you." with links to `/join` and `/` | static |
 
 ## Visual and copy system
@@ -184,16 +184,16 @@ All libraries are free MIT, ISC, OFL, or Standard No Charge licences, hosted on 
 | Editorial helpers | `@kibo-ui` (`calendar`, `contribution-graph`, `qr-code`), `@motion-primitives` (`image-comparison`, `morphing-dialog`, `scroll-progress`), `@coss` (`frame`) |
 | Fonts | `@fontsource/spectral`, `@fontsource-variable/public-sans`, `@fontsource/chivo-mono`, `@fontsource/noto-sans-devanagari` |
 | Validation and export | Zod, `html-to-image`, `sharp`, PyMuPDF for PDF compression |
-| Data and hosting | Supabase free tier with RLS plus committed `snapshot.json` fallback, Cloudflare Pages |
+| Data and hosting | Committed `snapshot.json`, browser localStorage and IndexedDB, Cloudflare Pages |
 | QA | `scripts/qa-smoke.mjs`, `scripts/link-check.mjs`, `scripts/audit.mjs`, unit tests, Lighthouse, axe, Instagram WebView checks |
 
 ## Data model and privacy
 
-Tables in Supabase: `profiles`, `events`, `registrations`, `chapters`, `artifacts`, `notes`, `stamps`, `photos`, `epiphany_issues`, and `epiphany_articles`.
+Browser storage keys: `ewt_site_content_published_v1`, `ewt_site_content_draft_v1`, `ewt_site_content_revisions_v1`, `ewt_admin_snapshot_v1`, `ewt_member_roster_v1`, `ewt_correction_requests_v1`, and `ewt_local_media` (IndexedDB).
 
 1. Public reads on `photos`, `artifacts`, and `chapters` require `published = true AND consent_verified = true`, enforced in RLS and mirrored in the static `VERIFIED_SAFE_IMAGES` whitelist.
 2. `profiles`, `registrations`, the `notes` moderation queue, and all admin writes require `auth.role() IN ('admin','faculty')` with a valid JWT.
-3. `public/data/snapshot.json` commits public events, chapters, team roles, sourced figures, and the Epiphany index so Supabase's 7-day idle pause never blocks a visitor.
+3. `public/data/snapshot.json` commits public events, chapters, team roles, sourced figures, and the Epiphany index so every route renders without a backend.
 4. Client forms validate with Zod and render errors directly beneath the matching field. In the static preview, Join responses, RSVPs, passport stamps, Margin Wall drafts, and signatures stay on the device until a live backend attaches.
 
 ## Quality status and launch gates

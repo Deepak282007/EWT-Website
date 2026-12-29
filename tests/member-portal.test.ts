@@ -34,10 +34,10 @@ function makeMember(overrides: Partial<MemberProfile> = {}): MemberProfile {
 }
 
 describe('resolveActiveMember', () => {
-  it('never lets stale static seed overwrite a live Supabase login record', () => {
+  it('never lets stale static seed overwrite an active member session record', () => {
     const staleSeed = makeMember({ activities: [] });
     const liveLogin = makeMember({
-      source: 'supabase',
+      source: 'local',
       updatedAt: '2026-12-29T06:00:00.000Z',
       activities: [
         {
@@ -58,10 +58,10 @@ describe('resolveActiveMember', () => {
     expect(hoursToAictePoints(12)).toBe(3);
   });
 
-  it('prefers live Supabase login even when updatedAt is omitted on older SQL RPCs', () => {
+  it('prefers an authenticated session record even when updatedAt is omitted', () => {
     const staleSeed = makeMember({ activities: [] });
     const liveLogin = makeMember({
-      source: 'supabase',
+      source: 'local',
       sessionToken: 'opaque-token-123456',
       activities: [
         {
@@ -82,7 +82,7 @@ describe('resolveActiveMember', () => {
 
   it('picks a newer local admin edit instantly and preserves sessionToken', () => {
     const sessionMember = makeMember({
-      source: 'supabase',
+      source: 'local',
       sessionToken: 'opaque-token-123456',
       updatedAt: '2026-12-29T05:00:00.000Z',
       activities: [],
@@ -143,10 +143,10 @@ describe('saveMemberRoster', () => {
 });
 
 describe('mergeRosterByTimestamp', () => {
-  it('keeps newer remote Supabase edits instead of overwriting with stale local seed', () => {
+  it('keeps newer edits instead of overwriting with stale local seed', () => {
     const staleLocal = makeMember({ updatedAt: '2026-01-01T00:00:00.000Z', activities: [] });
     const newerRemote = setMemberEventHours(
-      makeMember({ source: 'supabase' }),
+      makeMember({ source: 'local' }),
       sampleCol,
       12,
     );
@@ -157,8 +157,8 @@ describe('mergeRosterByTimestamp', () => {
     expect(toPush).toHaveLength(0);
   });
 
-  it('pushes genuinely newer local edits up to Supabase', () => {
-    const olderRemote = makeMember({ source: 'supabase', updatedAt: '2026-12-29T05:00:00.000Z', activities: [] });
+  it('returns genuinely newer local edits for sync', () => {
+    const olderRemote = makeMember({ source: 'local', updatedAt: '2026-12-29T05:00:00.000Z', activities: [] });
     const newerLocal = setMemberEventHours(makeMember(), sampleCol, 16);
     newerLocal.updatedAt = '2026-12-29T08:00:00.000Z';
 

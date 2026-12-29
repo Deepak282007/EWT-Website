@@ -13,12 +13,15 @@ import '@fontsource/chivo-mono/latin-400.css';
 import '@fontsource/chivo-mono/latin-500.css';
 import './index.css';
 import App from './App';
+import { hydrateLocalMedia } from '@/lib/local-media';
 
 const rootEl = document.getElementById('root');
 if (rootEl) {
-  createRoot(rootEl).render(
-    <StrictMode>
-      <App />
-    </StrictMode>,
-  );
+  hydrateLocalMedia().finally(() => {
+    createRoot(rootEl).render(
+      <StrictMode>
+        <App />
+      </StrictMode>,
+    );
+  });
 }

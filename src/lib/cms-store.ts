@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import { DEFAULT_SITE_CONTENT, type SiteContent } from '@/data/cmsDefaults';
-import { getSupabaseClient, isSupabaseConfigured } from '@/lib/supabase';
+import { broadcastLocalUpdate, subscribeLocalUpdate } from '@/lib/local-sync';
 import { safeGetStorage, safeSetStorage } from '@/lib/utils';
 
 // Legacy key migrated cleanly into draft/published on first read
@@ -9,66 +9,22 @@ export const CMS_STORAGE_KEY = 'ewt_site_content_published_v1';
 export const CMS_DRAFT_KEY = 'ewt_site_content_draft_v1';
 export const CMS_REVISIONS_KEY = 'ewt_site_content_revisions_v1';
 export const CMS_UPDATED_EVENT = 'ewt-site-content-updated';
-export const CMS_REALTIME_CHANNEL = 'ewt-cms-sync-live';
 
-const CMS_TABLE_KEY = 'main';
-const CMS_REVISIONS_TABLE_KEY = 'revisions';
 const MAX_REVISIONS = 10;
 
 export type CmsSyncState = 'idle' | 'syncing' | 'synced' | 'error';
 
-/** Broadcasts a lightweight non-PII ping so open phones immediately pull live CMS or snapshot edits. */
-export async function notifyCmsUpdatedRemote(event: 'content-updated' | 'snapshot-updated'): Promise<void> {
-  const sb = getSupabaseClient();
-  if (!sb) return;
-  try {
-    const channel = sb.channel(CMS_REALTIME_CHANNEL);
-    await new Promise<void>((resolve) => {
-      const timer = setTimeout(() => {
-        void sb.removeChannel(channel);
-        resolve();
-      }, 2000);
-      channel.subscribe((status) => {
-        if (status === 'SUBSCRIBED') {
-          void channel
-            .send({ type: 'broadcast', event, payload: { at: Date.now() } })
-            .finally(() => {
-              clearTimeout(timer);
-              setTimeout(() => void sb.removeChannel(channel), 250);
-              resolve();
-            });
-        } else if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT') {
-          clearTimeout(timer);
-          void sb.removeChannel(channel);
-          resolve();
-        }
-      });
-    });
-  } catch {
-    // best effort ping; mount/focus refresh still catches updates
-  }
+/** Broadcasts a lightweight ping so open tabs immediately reload CMS or snapshot edits. */
+export function notifyCmsUpdated(event: 'content-updated' | 'snapshot-updated'): void {
+  broadcastLocalUpdate(event);
 }
 
-/** Subscribes to live CMS/snapshot update pings across all devices. */
-export function subscribeCmsUpdatesRemote(
+/** Subscribes to local CMS/snapshot update pings across open tabs. */
+export function subscribeCmsUpdates(
   event: 'content-updated' | 'snapshot-updated',
   onUpdate: () => void,
 ): () => void {
-  const sb = getSupabaseClient();
-  if (!sb) return () => undefined;
-  try {
-    const channel = sb
-      .channel(CMS_REALTIME_CHANNEL)
-      .on('broadcast', { event }, () => {
-        onUpdate();
-      })
-      .subscribe();
-    return () => {
-      void sb.removeChannel(channel);
-    };
-  } catch {
-    return () => undefined;
-  }
+  return subscribeLocalUpdate(event, onUpdate);
 }
 
 export interface CmsRevision {
@@ -80,69 +36,9 @@ export interface CmsRevision {
 }
 
 const listeners = new Set<() => void>();
-const syncListeners = new Set<() => void>();
 let cachedPublished: SiteContent | null = null;
 let cachedDraft: SiteContent | null = null;
-let remoteFetchPromise: Promise<SiteContent | null> | null = null;
-let autoSyncTimer: ReturnType<typeof setTimeout> | null = null;
-let pendingAutoSyncContent: SiteContent | null = null;
-let currentSyncState: CmsSyncState = 'idle';
-let currentSyncError: string | null = null;
-
-function setCmsSyncStatus(state: CmsSyncState, error: string | null = null) {
-  currentSyncState = state;
-  currentSyncError = error;
-  syncListeners.forEach((fn) => fn());
-}
-
-async function hasActiveSupabaseAdminSession(): Promise<boolean> {
-  const sb = getSupabaseClient();
-  if (!sb) return false;
-  try {
-    const { data } = await sb.auth.getSession();
-    return Boolean(data.session?.user);
-  } catch {
-    return false;
-  }
-}
-
-function scheduleCmsAutoSync(next: SiteContent) {
-  if (!isSupabaseConfigured || typeof window === 'undefined') return;
-  pendingAutoSyncContent = next;
-  if (autoSyncTimer !== null) globalThis.clearTimeout(autoSyncTimer);
-  autoSyncTimer = globalThis.setTimeout(async () => {
-    const payload = pendingAutoSyncContent;
-    pendingAutoSyncContent = null;
-    autoSyncTimer = null;
-    if (!payload) return;
-    const hasSession = await hasActiveSupabaseAdminSession();
-    if (!hasSession) return;
-    const sb = getSupabaseClient();
-    if (!sb) return;
-    setCmsSyncStatus('syncing', null);
-    try {
-      const { error } = await sb.from('site_state').upsert({
-        key: CMS_TABLE_KEY,
-        data: payload,
-        updated_at: new Date().toISOString(),
-      });
-      if (error) {
-        setCmsSyncStatus('error', error.message);
-        return;
-      }
-      // Keep local published cache aligned once live sync succeeds
-      cachedPublished = payload;
-      cachedDraft = null;
-      safeSetStorage(CMS_STORAGE_KEY, JSON.stringify(payload));
-      safeSetStorage(CMS_DRAFT_KEY, '');
-      setCmsSyncStatus('synced', null);
-      notify();
-      void notifyCmsUpdatedRemote('content-updated');
-    } catch (err) {
-      setCmsSyncStatus('error', err instanceof Error ? err.message : 'Auto-sync failed');
-    }
-  }, 700);
-}
+let staticFetchPromise: Promise<SiteContent | null> | null = null;
 
 function mergeWithDefaults(partial: Partial<SiteContent> | null | undefined): SiteContent {
   if (!partial || typeof partial !== 'object') return DEFAULT_SITE_CONTENT;
@@ -325,7 +221,7 @@ function makeRevision(content: SiteContent, note: string): CmsRevision {
   };
 }
 
-/** Saves edits into the ADMIN DRAFT and auto-syncs live to Supabase when signed in as Admin. */
+/** Saves edits into the ADMIN DRAFT and notifies open tabs. */
 export function saveDraftSiteContent(next: SiteContent): SiteContent {
   const stamped: SiteContent = {
     ...next,
@@ -334,7 +230,7 @@ export function saveDraftSiteContent(next: SiteContent): SiteContent {
   cachedDraft = stamped;
   safeSetStorage(CMS_DRAFT_KEY, JSON.stringify(stamped));
   notify();
-  scheduleCmsAutoSync(stamped);
+  notifyCmsUpdated('content-updated');
   return stamped;
 }
 
@@ -356,7 +252,7 @@ export function discardCmsDraft(): SiteContent {
 export async function publishDraftSiteContent(
   note?: string,
   explicitContent?: SiteContent,
-): Promise<{ ok: true; published: SiteContent; remoteSynced: boolean; remoteError?: string }> {
+): Promise<{ ok: true; published: SiteContent; saved: boolean }> {
   const prevPublished = getSiteContent();
   const nextRaw = explicitContent ?? getDraftSiteContent();
   const published: SiteContent = {
@@ -364,7 +260,6 @@ export async function publishDraftSiteContent(
     updatedAt: new Date().toISOString().slice(0, 10),
   };
 
-  // Archive previous live snapshot for 1-click rollback
   const existingRevs = getCmsRevisions();
   const nextRevs = [makeRevision(prevPublished, note || 'Before publish'), ...existingRevs].slice(
     0,
@@ -374,50 +269,18 @@ export async function publishDraftSiteContent(
 
   cachedPublished = published;
   cachedDraft = null;
-  safeSetStorage(CMS_STORAGE_KEY, JSON.stringify(published));
+  const saved = safeSetStorage(CMS_STORAGE_KEY, JSON.stringify(published));
   safeSetStorage(CMS_DRAFT_KEY, '');
   safeSetStorage(CMS_LEGACY_KEY, '');
   notify();
-
-  // If Supabase is configured, persist both live content and revision history remotely
-  if (isSupabaseConfigured) {
-    const sb = getSupabaseClient();
-    if (sb) {
-      try {
-        const { error: mainErr } = await sb.from('site_state').upsert({
-          key: CMS_TABLE_KEY,
-          data: published,
-          updated_at: new Date().toISOString(),
-        });
-        if (mainErr) {
-          return { ok: true, published, remoteSynced: false, remoteError: mainErr.message };
-        }
-        await sb.from('site_state').upsert({
-          key: CMS_REVISIONS_TABLE_KEY,
-          data: { revisions: nextRevs },
-          updated_at: new Date().toISOString(),
-        });
-        setCmsSyncStatus('synced', null);
-        void notifyCmsUpdatedRemote('content-updated');
-        return { ok: true, published, remoteSynced: true };
-      } catch (err) {
-        return {
-          ok: true,
-          published,
-          remoteSynced: false,
-          remoteError: err instanceof Error ? err.message : 'Supabase sync failed',
-        };
-      }
-    }
-  }
-
-  return { ok: true, published, remoteSynced: false };
+  notifyCmsUpdated('content-updated');
+  return { ok: true, published, saved };
 }
 
 /** Rolls the live site back to a saved revision (and preserves the replaced live snapshot so rollback is reversible). */
 export async function rollbackToRevision(
   revisionId: string,
-): Promise<{ ok: true; published: SiteContent; remoteSynced: boolean } | { ok: false; error: string }> {
+): Promise<{ ok: true; published: SiteContent; saved: boolean } | { ok: false; error: string }> {
   const revisions = getCmsRevisions();
   const target = revisions.find((r) => r.id === revisionId);
   if (!target) {
@@ -437,35 +300,11 @@ export async function rollbackToRevision(
 
   cachedPublished = restored;
   cachedDraft = null;
-  safeSetStorage(CMS_STORAGE_KEY, JSON.stringify(restored));
+  const saved = safeSetStorage(CMS_STORAGE_KEY, JSON.stringify(restored));
   safeSetStorage(CMS_DRAFT_KEY, '');
   notify();
-
-  if (isSupabaseConfigured) {
-    const sb = getSupabaseClient();
-    if (sb) {
-      try {
-        const { error } = await sb.from('site_state').upsert({
-          key: CMS_TABLE_KEY,
-          data: restored,
-          updated_at: new Date().toISOString(),
-        });
-        if (!error) {
-          await sb.from('site_state').upsert({
-            key: CMS_REVISIONS_TABLE_KEY,
-            data: { revisions: nextRevs },
-            updated_at: new Date().toISOString(),
-          });
-          setCmsSyncStatus('synced', null);
-          void notifyCmsUpdatedRemote('content-updated');
-          return { ok: true, published: restored, remoteSynced: true };
-        }
-      } catch {
-        // local rollback already succeeded
-      }
-    }
-  }
-  return { ok: true, published: restored, remoteSynced: false };
+  notifyCmsUpdated('content-updated');
+  return { ok: true, published: restored, saved };
 }
 
 export function resetSiteContent(): SiteContent {
@@ -478,76 +317,29 @@ export function resetSiteContent(): SiteContent {
   return DEFAULT_SITE_CONTENT;
 }
 
-export async function fetchSiteContentFromRemote(): Promise<SiteContent | null> {
-  if (remoteFetchPromise) return remoteFetchPromise;
-  remoteFetchPromise = (async () => {
-    // 1. Try live Supabase site_state table first if configured
-    if (isSupabaseConfigured) {
-      const sb = getSupabaseClient();
-      if (sb) {
-        try {
-          const { data, error } = await sb
-            .from('site_state')
-            .select('key, data')
-            .in('key', [CMS_TABLE_KEY, CMS_REVISIONS_TABLE_KEY]);
-          if (!error && Array.isArray(data)) {
-            const mainRow = data.find((r) => r.key === CMS_TABLE_KEY);
-            const revRow = data.find((r) => r.key === CMS_REVISIONS_TABLE_KEY);
-            if (revRow?.data && Array.isArray((revRow.data as { revisions?: CmsRevision[] }).revisions)) {
-              saveRevisionsLocal((revRow.data as { revisions: CmsRevision[] }).revisions);
-            }
-            if (mainRow?.data) {
-              const merged = mergeWithDefaults(mainRow.data as Partial<SiteContent>);
-              cachedPublished = merged;
-              safeSetStorage(CMS_STORAGE_KEY, JSON.stringify(merged));
-              notify();
-              return merged;
-            }
-          }
-        } catch {
-          // fall through to static JSON
-        }
-      }
+export async function loadStaticSiteContent(): Promise<SiteContent | null> {
+  if (staticFetchPromise) return staticFetchPromise;
+  staticFetchPromise = (async () => {
+    if (typeof window === 'undefined' || safeGetStorage(CMS_STORAGE_KEY) || safeGetStorage(CMS_LEGACY_KEY)) {
+      return null;
     }
-
-    // 2. Fall back to deployed public/data/site-content.json if present (and no local published override)
-    if (typeof window !== 'undefined' && !safeGetStorage(CMS_STORAGE_KEY) && !safeGetStorage(CMS_LEGACY_KEY)) {
-      try {
-        const res = await fetch('/data/site-content.json', { cache: 'no-cache' });
-        if (res.ok && res.headers.get('content-type')?.includes('json')) {
-          const json = (await res.json()) as Partial<SiteContent>;
-          const merged = mergeWithDefaults(json);
-          cachedPublished = merged;
-          notify();
-          return merged;
-        }
-      } catch {
-        // ignore missing optional static file
+    try {
+      const res = await fetch('/data/site-content.json', { cache: 'no-cache' });
+      if (res.ok && res.headers.get('content-type')?.includes('json')) {
+        const json = (await res.json()) as Partial<SiteContent>;
+        const merged = mergeWithDefaults(json);
+        cachedPublished = merged;
+        notify();
+        return merged;
       }
+    } catch {
+      // ignore missing optional static file
     }
     return null;
   })().finally(() => {
-    remoteFetchPromise = null;
+    staticFetchPromise = null;
   });
-  return remoteFetchPromise;
-}
-
-export async function publishSiteContentToSupabase(
-  content: SiteContent,
-  note?: string,
-): Promise<{ ok: true } | { ok: false; error: string }> {
-  const sb = getSupabaseClient();
-  if (!sb) {
-    return {
-      ok: false,
-      error: 'Supabase is not configured yet. Set VITE_SUPABASE_URL and VITE_SUPABASE_ANON_KEY or download site-content.json.',
-    };
-  }
-  const res = await publishDraftSiteContent(note, content);
-  if (!res.remoteSynced && res.remoteError) {
-    return { ok: false, error: res.remoteError };
-  }
-  return { ok: true };
+  return staticFetchPromise;
 }
 
 export function subscribeSiteContent(fn: () => void): () => void {
@@ -571,41 +363,40 @@ export function useSiteContent(): SiteContent {
         sync();
       }
     };
-    const pullRemote = () => {
-      void fetchSiteContentFromRemote().then(() => {
+    const pullStatic = () => {
+      void loadStaticSiteContent().then(() => {
         if (active) sync();
       });
     };
     window.addEventListener('storage', onStorage);
-    window.addEventListener('focus', pullRemote);
-    window.addEventListener('online', pullRemote);
-    const unsubRealtime = subscribeCmsUpdatesRemote('content-updated', pullRemote);
+    window.addEventListener('focus', pullStatic);
+    window.addEventListener('online', pullStatic);
+    const unsubUpdates = subscribeCmsUpdates('content-updated', pullStatic);
 
-    // Always pull live Supabase site_state on mount so cached localStorage never goes stale
-    if (isSupabaseConfigured || (!safeGetStorage(CMS_STORAGE_KEY) && !safeGetStorage(CMS_LEGACY_KEY))) {
-      pullRemote();
+    if (!safeGetStorage(CMS_STORAGE_KEY) && !safeGetStorage(CMS_LEGACY_KEY)) {
+      pullStatic();
     }
     return () => {
       active = false;
       unsubscribe();
-      unsubRealtime();
+      unsubUpdates();
       window.removeEventListener('storage', onStorage);
-      window.removeEventListener('focus', pullRemote);
-      window.removeEventListener('online', pullRemote);
+      window.removeEventListener('focus', pullStatic);
+      window.removeEventListener('online', pullStatic);
     };
   }, []);
 
   return content;
 }
 
-/** Admin hook: manages Draft vs Published state, live Supabase auto-sync, and Rollback history. */
+/** Admin hook: manages Draft vs Published state, browser persistence, and Rollback history. */
 export function useAdminCmsDraft() {
   const [draft, setDraftState] = useState<SiteContent>(() => getDraftSiteContent());
   const [published, setPublishedState] = useState<SiteContent>(() => getSiteContent());
   const [hasDraft, setHasDraft] = useState<boolean>(() => hasLocalCmsDraft());
   const [revisions, setRevisions] = useState<CmsRevision[]>(() => getCmsRevisions());
-  const [syncState, setSyncState] = useState<CmsSyncState>(() => currentSyncState);
-  const [syncError, setSyncError] = useState<string | null>(() => currentSyncError);
+  const [syncState] = useState<CmsSyncState>('synced');
+  const [syncError] = useState<string | null>(null);
 
   const refresh = useCallback(() => {
     setPublishedState(getSiteContent());
@@ -616,11 +407,6 @@ export function useAdminCmsDraft() {
 
   useEffect(() => {
     const unsubscribe = subscribeSiteContent(refresh);
-    const syncListener = () => {
-      setSyncState(currentSyncState);
-      setSyncError(currentSyncError);
-    };
-    syncListeners.add(syncListener);
     const onStorage = (e: StorageEvent) => {
       if (e.key === CMS_STORAGE_KEY || e.key === CMS_DRAFT_KEY || e.key === CMS_REVISIONS_KEY) {
         cachedPublished = loadPublishedSiteContent();
@@ -629,22 +415,11 @@ export function useAdminCmsDraft() {
       }
     };
     window.addEventListener('storage', onStorage);
-
-    // Hydrate Admin editor from live Supabase site_state so a second laptop never clobbers live images/copy
-    if (isSupabaseConfigured) {
-      void fetchSiteContentFromRemote().then((remote) => {
-        if (remote) {
-          setSyncState((prev) => (prev === 'idle' ? 'synced' : prev));
-          if (!hasLocalCmsDraft()) {
-            refresh();
-          }
-        }
-      });
-    }
+    const unsubUpdates = subscribeCmsUpdates('content-updated', refresh);
 
     return () => {
       unsubscribe();
-      syncListeners.delete(syncListener);
+      unsubUpdates();
       window.removeEventListener('storage', onStorage);
     };
   }, [refresh]);

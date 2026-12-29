@@ -35,7 +35,7 @@ import type {
   WorkingContributor,
   WorkingEditorProfile,
 } from '@/data/teamMedia';
-import { isSupabaseConfigured, uploadMediaToSupabase } from '@/lib/supabase';
+import { saveLocalMedia } from '@/lib/local-media';
 import { cn, getVerifiedImagePaths, moveListItem } from '@/lib/utils';
 
 const inputCls =
@@ -44,19 +44,6 @@ const textAreaCls =
   'w-full rounded-[12px] border border-rule bg-cream p-3 text-[14px] text-espresso placeholder:text-ink-2/70 focus:border-espresso focus:outline-none';
 
 const VERIFIED_IMAGES = getVerifiedImagePaths();
-
-async function fileToWebpDataUrl(file: File): Promise<string> {
-  const bitmap = await createImageBitmap(file);
-  const scale = Math.min(1, 1400 / Math.max(bitmap.width, bitmap.height));
-  const canvas = document.createElement('canvas');
-  canvas.width = Math.round(bitmap.width * scale);
-  canvas.height = Math.round(bitmap.height * scale);
-  const ctx = canvas.getContext('2d');
-  if (!ctx) throw new Error('canvas unavailable');
-  ctx.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
-  bitmap.close();
-  return canvas.toDataURL('image/webp', 0.82);
-}
 
 function PanelCard({
   title,
@@ -107,7 +94,7 @@ function LivePageLink({ to, label = 'Open live page' }: { to: string; label?: st
   );
 }
 
-/** Reusable image picker supporting Supabase Storage upload, local WebP conversion, verified library, and HTTPS URLs. */
+/** Reusable image picker supporting browser storage upload, verified library, and HTTPS URLs. */
 export function AdminImagePicker({
   label,
   value,
@@ -131,12 +118,7 @@ export function AdminImagePicker({
     setBusy(true);
     setErr(null);
     try {
-      if (isSupabaseConfigured) {
-        const url = await uploadMediaToSupabase(file, 'images');
-        onChange(url);
-      } else {
-        onChange(await fileToWebpDataUrl(file));
-      }
+      onChange(await saveLocalMedia(file, 'images'));
     } catch (err) {
       setErr(
         err instanceof Error
@@ -170,7 +152,7 @@ export function AdminImagePicker({
               className="inline-flex min-h-[36px] items-center gap-1.5 rounded-full bg-espresso px-3.5 font-mono-label text-[12px] text-cream disabled:opacity-50"
             >
               <Upload className="h-3.5 w-3.5" aria-hidden="true" />
-              <span>{busy ? 'Uploading…' : isSupabaseConfigured ? 'Upload to cloud' : 'Upload image'}</span>
+              <span>{busy ? 'Uploading…' : 'Upload image'}</span>
             </button>
             <select
               aria-label={`${label} library`}
@@ -200,7 +182,7 @@ export function AdminImagePicker({
   );
 }
 
-/** Reusable video picker supporting Supabase Storage upload, local /videos/ library, and external MP4 URLs. */
+/** Reusable video picker supporting browser storage upload, local /videos/ library, and external MP4 URLs. */
 function AdminVideoPicker({
   label,
   value,
@@ -220,20 +202,15 @@ function AdminVideoPicker({
     const file = e.target.files?.[0];
     e.target.value = '';
     if (!file) return;
-    if (!isSupabaseConfigured) {
-      setErr('Video uploads require Supabase Storage (or place the MP4 inside public/videos/ and paste /videos/name.mp4).');
-      return;
-    }
     setBusy(true);
     setErr(null);
     try {
-      const url = await uploadMediaToSupabase(file, 'videos');
-      onChange(url);
+      onChange(await saveLocalMedia(file, 'videos'));
     } catch (err) {
       setErr(
         err instanceof Error
           ? `Video upload failed: ${err.message}`
-          : 'Video upload failed. Check bucket size limits and admin permissions.',
+          : 'Video upload failed. Try an MP4 smaller than 25 MB.',
       );
     } finally {
       setBusy(false);
@@ -2136,9 +2113,9 @@ export function MediaAndPublishPanel({
   onChange: (next: SiteContent) => void;
   hasDraft?: boolean;
   revisions?: CmsRevision[];
-  onPublish?: (note?: string) => Promise<{ ok: true; remoteSynced: boolean; remoteError?: string }>;
+  onPublish?: (note?: string) => Promise<{ ok: true; published: SiteContent; saved: boolean }>;
   onDiscard?: () => void;
-  onRollback?: (revisionId: string) => Promise<{ ok: true; remoteSynced: boolean } | { ok: false; error: string }>;
+  onRollback?: (revisionId: string) => Promise<{ ok: true; published: SiteContent; saved: boolean } | { ok: false; error: string }>;
 }) {
   const [newVideoUrl, setNewVideoUrl] = useState('');
   const [newImageUrl, setNewImageUrl] = useState('');
@@ -2157,13 +2134,11 @@ export function MediaAndPublishPanel({
       : await publishDraftSiteContent(releaseNote, cms);
     setBusy(false);
     setReleaseNote('');
-    if (res.remoteSynced) {
-      setMsg('Published live to Supabase! Every visitor will now see your updates (previous version saved for rollback).');
-    } else if (res.remoteError) {
-      setMsg(`Published locally with rollback snapshot, but Supabase sync failed: ${res.remoteError}`);
-    } else {
-      setMsg('Published locally & saved previous version for rollback. Connect Supabase env vars to publish globally across all devices.');
-    }
+    setMsg(
+      res.saved
+        ? 'Published live! Previous version saved for rollback.'
+        : 'Published live for this browser session. To keep edits permanently, download site-content.json and place it in public/data/site-content.json, or free browser storage.',
+    );
   }
 
   function handleDiscardDraft() {
@@ -2183,9 +2158,9 @@ export function MediaAndPublishPanel({
     setBusy(false);
     if (res.ok) {
       setMsg(
-        res.remoteSynced
-          ? `Rolled back live site to "${rev.note}" and synced to Supabase.`
-          : `Rolled back live site locally to "${rev.note}". Previous state was also saved so rollback is reversible.`,
+        res.saved
+          ? `Rolled back live site to "${rev.note}". Previous state was also saved so rollback is reversible.`
+          : `Rolled back live site to "${rev.note}" for this browser session. Previous state was also saved so rollback is reversible.`,
       );
     } else {
       setMsg(res.error);
@@ -2222,11 +2197,7 @@ export function MediaAndPublishPanel({
     <div className="space-y-6">
       <PanelCard
         title="Draft, Publish & Backup"
-        subtitle={
-          isSupabaseConfigured
-            ? 'Every text edit and uploaded image/video auto-syncs live to Supabase across all phones automatically. Click Save live snapshot anytime to archive a rollback checkpoint.'
-            : 'Edits auto-save as a Draft first. Click Publish changes to apply to the live site and save a rollback snapshot (connect Supabase for multi-device publishing).'
-        }
+        subtitle="Edits auto-save as a Draft first. Click Publish changes to apply to the live site and save a rollback snapshot."
         action={
           <span
             className={cn(
@@ -2257,7 +2228,7 @@ export function MediaAndPublishPanel({
             className="inline-flex min-h-[48px] items-center gap-2 rounded-full bg-coral px-6 font-mono-label text-[13px] font-semibold text-espresso disabled:opacity-45"
           >
             <CloudUpload className="h-4 w-4" aria-hidden="true" />
-            <span>{busy ? 'Publishing…' : isSupabaseConfigured ? 'Publish live to Supabase' : 'Publish changes'}</span>
+            <span>{busy ? 'Publishing…' : 'Publish changes'}</span>
           </button>
           {pendingDraft && (
             <button
