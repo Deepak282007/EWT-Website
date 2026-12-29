@@ -232,6 +232,7 @@ export default function TeamPage() {
         let cachedCenters: number[] = [];
         let cachedHalf = window.innerWidth / 2;
         let cachedTrackLeft = 0;
+        let cachedDistance = 0;
 
         const measureCards = () => {
           cachedHalf = window.innerWidth / 2;
@@ -239,63 +240,70 @@ export default function TeamPage() {
           const currentX = Number(gsap.getProperty(track, 'x')) || 0;
           cachedTrackLeft = tr.left - currentX;
           cachedCenters = cards.map((card) => card.offsetLeft + card.offsetWidth / 2);
+          cachedDistance = Math.max(0, track.scrollWidth - window.innerWidth + (isDesktopView ? 88 : 48));
         };
 
-        const getDistance = () =>
-          Math.max(0, track.scrollWidth - window.innerWidth + (isDesktopView ? 88 : 48));
-
-        const drift3D = () => {
-          const currentX = Number(gsap.getProperty(track, 'x')) || 0;
+        const drift3D = (progress: number) => {
+          const currentX = -progress * cachedDistance;
           const baseLeft = cachedTrackLeft + currentX;
           for (let i = 0; i < cards.length; i += 1) {
             const card = cards[i];
             const center = baseLeft + (cachedCenters[i] ?? 0);
             const norm = Math.max(-1.4, Math.min(1.4, (center - cachedHalf) / cachedHalf));
             const abs = Math.abs(norm);
-            const scale = 1 + (isDesktopView ? 0.065 : 0.045) * Math.max(0, 1 - abs * 1.1);
-            const ry = -norm * (isDesktopView ? 14 : 11);
-            const rx = -abs * 2.5;
-            const rz = norm * 2.2;
-            const z = -abs * abs * (isDesktopView ? 64 : 42) + (isDesktopView ? 34 : 20);
-            const y = abs * abs * (isDesktopView ? 14 : 10);
 
-            card.style.transform = `translate3d(0, ${y.toFixed(1)}px, ${z.toFixed(1)}px) rotateY(${ry.toFixed(2)}deg) rotateX(${rx.toFixed(2)}deg) rotateZ(${rz.toFixed(2)}deg) scale(${scale.toFixed(3)})`;
-            const nextZ = String(Math.round(100 - abs * 40));
-            if (card.style.zIndex !== nextZ) card.style.zIndex = nextZ;
+            if (isDesktopView) {
+              const scale = 1 + 0.065 * Math.max(0, 1 - abs * 1.1);
+              const ry = -norm * 14;
+              const rx = -abs * 2.5;
+              const rz = norm * 2.2;
+              const z = -abs * abs * 64 + 34;
+              const y = abs * abs * 14;
+              card.style.transform = `translate3d(0,${y.toFixed(1)}px,${z.toFixed(1)}px) rotateY(${ry.toFixed(1)}deg) rotateX(${rx.toFixed(1)}deg) rotateZ(${rz.toFixed(1)}deg) scale(${scale.toFixed(3)})`;
+              const nextZ = String(Math.round(100 - abs * 40));
+              if (card.style.zIndex !== nextZ) card.style.zIndex = nextZ;
+            } else {
+              // Lightweight 60fps GPU-only transform on mobile phones (zero perspective/blur churn!)
+              const scale = 1 + 0.04 * Math.max(0, 1 - abs);
+              const ry = -norm * 9;
+              const y = abs * abs * 8;
+              card.style.transform = `translate3d(0,${y.toFixed(1)}px,0) rotateY(${ry.toFixed(1)}deg) scale(${scale.toFixed(3)})`;
+            }
 
             const label = labels[i];
             if (label) {
-              label.style.transform = `translate3d(${(norm * -8).toFixed(1)}px, 0, 0)`;
+              label.style.transform = `translate3d(${(norm * -7).toFixed(1)}px,0,0)`;
             }
           }
         };
 
         measureCards();
         gsap.to(track, {
-          x: () => -getDistance(),
+          x: () => -cachedDistance,
           ease: 'none',
+          force3D: true,
           scrollTrigger: {
             trigger: wrap,
             start: 'top top',
-            end: () => `+=${Math.max(isDesktopView ? 1200 : 1400, getDistance())}`,
-            scrub: isDesktopView ? 0.75 : 0.78,
+            end: () => `+=${Math.max(isDesktopView ? 1200 : 1400, cachedDistance)}`,
+            scrub: isDesktopView ? 0.65 : 0.25,
             pin: true,
             anticipatePin: 1,
             refreshPriority: 10,
             invalidateOnRefresh: true,
             onUpdate: (self) => {
-              drift3D();
+              drift3D(self.progress);
               if (memberBarRef.current) {
                 memberBarRef.current.style.transform = `scaleX(${Math.max(0.06, self.progress).toFixed(3)})`;
               }
             },
-            onRefresh: () => {
+            onRefresh: (self) => {
               measureCards();
-              drift3D();
+              drift3D(self.progress);
             },
           },
         });
-        drift3D();
+        drift3D(0);
       }
 
       // Desktop scroll scenes

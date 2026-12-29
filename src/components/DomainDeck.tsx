@@ -152,6 +152,7 @@ export function DomainDeck({
 
   const sectionRef = useRef<HTMLElement>(null);
   const railRef = useRef<HTMLDivElement>(null);
+  const trackRef = useRef<HTMLDivElement>(null);
   const pinTriggerRef = useRef<ScrollTrigger | null>(null);
   const mobileBarRef = useRef<HTMLSpanElement>(null);
   const cardRefs = useRef<Array<HTMLButtonElement | null>>([]);
@@ -185,8 +186,10 @@ export function DomainDeck({
   const isExpanded = expandedId === activeDomain.id;
   const activeTone = CARD_TONES[activeDomain.tone];
 
-  // Real-time 3D coverflow transforms + front-card index detection
+  // Real-time 3D coverflow transforms + front-card index detection (desktop rail scroll only;
+  // mobile uses GPU translate3d inside ScrollTrigger above so zero layout thrashing happens!)
   const updateCoverflow = useCallback(() => {
+    if (window.innerWidth < 1024) return;
     const rail = railRef.current;
     if (!rail) return;
 
@@ -293,40 +296,94 @@ export function DomainDeck({
     [prefersReduced, TEAM_DOMAINS.length, expandedId],
   );
 
-  // Mobile & tablet: pin #domains and scrub the 3D coverflow sideways as the user scrolls down
+  // Mobile & tablet: GPU compositor horizontal scrub (zero scrollLeft layout thrash, locked 60fps!)
   useEffect(() => {
     const section = sectionRef.current;
     const rail = railRef.current;
-    if (prefersReduced || !section || !rail) return;
+    const track = trackRef.current;
+    if (prefersReduced || !section || !rail || !track) return;
 
     const ctx = gsap.context(() => {
       const mm = gsap.matchMedia();
       mm.add('(max-width: 1023px)', () => {
-        const getMaxLeft = () => Math.max(0, rail.scrollWidth - rail.clientWidth);
-        const proxy = { left: 0 };
+        const cards = cardRefs.current.filter(Boolean) as HTMLButtonElement[];
+        const outlines = cards.map((c) => c.querySelector<HTMLElement>('.kf-domain-outline'));
+        let cachedCenters: number[] = [];
+        let cachedHalf = window.innerWidth / 2;
+        let cachedSpan = Math.max(220, window.innerWidth * 0.62);
+        let cachedDist = 0;
+
+        const measure = () => {
+          const vw = window.innerWidth;
+          cachedHalf = vw / 2;
+          cachedSpan = Math.max(220, vw * 0.62);
+          cachedCenters = cards.map((c) => c.offsetLeft + c.offsetWidth / 2);
+          const first = cards[0];
+          const last = cards[cards.length - 1];
+          cachedDist =
+            first && last
+              ? Math.max(0, last.offsetLeft + last.offsetWidth / 2 - (first.offsetLeft + first.offsetWidth / 2))
+              : Math.max(0, track.scrollWidth - vw);
+        };
+
+        const applyMobile3D = (progress: number) => {
+          const x = -progress * cachedDist;
+          track.style.transform = `translate3d(${x.toFixed(1)}px, 0, 0)`;
+
+          let closestIdx = 0;
+          let closestDist = Infinity;
+          for (let i = 0; i < cards.length; i += 1) {
+            const card = cards[i];
+            const center = cachedCenters[i] + x;
+            const dist = center - cachedHalf;
+            const absDist = Math.abs(dist);
+            if (absDist < closestDist) {
+              closestDist = absDist;
+              closestIdx = i;
+            }
+            const norm = Math.max(-1.6, Math.min(1.6, dist / cachedSpan));
+            const abs = Math.abs(norm);
+            const scale = Math.max(0.84, 1 - abs * 0.11);
+            const ry = -norm * 13;
+            const ty = abs * abs * 8;
+            card.style.transform = `translate3d(0, ${ty.toFixed(1)}px, 0) rotateY(${ry.toFixed(1)}deg) scale(${scale.toFixed(3)})`;
+            const o = outlines[i];
+            if (o) o.style.transform = `translate3d(${(norm * -12).toFixed(1)}px, 0, 0)`;
+          }
+          if (closestIdx !== activeIndexRef.current) {
+            activeIndexRef.current = closestIdx;
+            setActiveIndex(closestIdx);
+          }
+          if (mobileBarRef.current) {
+            mobileBarRef.current.style.transform = `scaleX(${Math.max(0.08, progress).toFixed(3)})`;
+          }
+        };
+
+        rail.scrollLeft = 0;
+        measure();
+        applyMobile3D(0);
 
         const st = ScrollTrigger.create({
           trigger: section,
           start: 'top top',
-          end: () => `+=${Math.max(1200, getMaxLeft())}`,
+          end: () => `+=${Math.max(1200, cachedDist)}`,
           pin: true,
-          scrub: 0.72,
+          scrub: 0.25,
           anticipatePin: 1,
           refreshPriority: 1,
           invalidateOnRefresh: true,
-          onUpdate: (self) => {
-            const maxLeft = getMaxLeft();
-            proxy.left = self.progress * maxLeft;
-            rail.scrollLeft = proxy.left;
-            if (mobileBarRef.current) {
-              mobileBarRef.current.style.transform = `scaleX(${Math.max(0.08, self.progress).toFixed(3)})`;
-            }
+          onUpdate: (self) => applyMobile3D(self.progress),
+          onRefresh: (self) => {
+            measure();
+            applyMobile3D(self.progress);
           },
         });
 
         pinTriggerRef.current = st;
         return () => {
           pinTriggerRef.current = null;
+          track.style.transform = '';
+          cards.forEach((c) => { c.style.transform = ''; });
           st.kill();
         };
       });
@@ -614,9 +671,14 @@ export function DomainDeck({
           onPointerUp={endPointerDrag}
           onPointerLeave={endPointerDrag}
           onPointerCancel={endPointerDrag}
-          className="kf-stage-3d no-scrollbar flex cursor-grab items-center gap-4 overflow-x-auto px-[max(1.25rem,calc(50%-min(126px,36vw)))] py-4 active:cursor-grabbing sm:gap-6 sm:px-[calc(50%-150px)] lg:snap-x lg:snap-mandatory lg:gap-8 lg:px-[calc(50%-178px)] lg:py-10"
-          style={{ overscrollBehaviorX: 'contain', WebkitOverflowScrolling: 'touch' }}
+          className="kf-stage-3d no-scrollbar overflow-visible py-4 lg:cursor-grab lg:overflow-x-auto lg:py-10 lg:active:cursor-grabbing lg:snap-x lg:snap-mandatory"
+          style={{ overscrollBehaviorX: 'contain', perspective: '1100px' }}
         >
+          <div
+            ref={trackRef}
+            className="flex w-max items-center gap-4 px-[max(1.25rem,calc(50%-min(126px,36vw)))] will-change-transform sm:gap-6 sm:px-[calc(50%-150px)] lg:gap-8 lg:px-[calc(50%-178px)] lg:will-change-auto"
+            style={{ backfaceVisibility: 'hidden', WebkitBackfaceVisibility: 'hidden' }}
+          >
           {TEAM_DOMAINS.map((domain, idx) => {
             const tone = CARD_TONES[domain.tone];
             const isFront = idx === activeIndex;
@@ -634,13 +696,14 @@ export function DomainDeck({
                 aria-label={`Open ${domain.name} domain details: head, deputy head, team photo, description, and events.`}
                 onClick={() => handleCardClick(idx, domain)}
                 className={cn(
-                  'group relative flex aspect-[4/5] w-[min(252px,72vw)] shrink-0 snap-center flex-col justify-between overflow-hidden rounded-[22px] border p-5 text-left transition-shadow duration-300 will-change-transform focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-[#FF4D1F] sm:w-[300px] sm:p-6 lg:w-[356px] lg:p-7',
+                  'group relative flex aspect-[4/5] w-[min(252px,72vw)] shrink-0 snap-center flex-col justify-between overflow-hidden rounded-[22px] border p-5 text-left transition-shadow duration-200 will-change-transform focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-[#FF4D1F] sm:w-[300px] sm:p-6 lg:w-[356px] lg:p-7',
                   tone.surface,
                   tone.border,
                   isFront
-                    ? 'shadow-[0_28px_56px_rgba(20,20,20,0.28)] ring-2 ring-[#141414]/85'
-                    : 'shadow-[0_14px_30px_rgba(20,20,20,0.14)]',
+                    ? 'shadow-[0_18px_36px_rgba(20,20,20,0.22)] ring-2 ring-[#141414]/85 lg:shadow-[0_28px_56px_rgba(20,20,20,0.28)]'
+                    : 'shadow-[0_10px_22px_rgba(20,20,20,0.12)] lg:shadow-[0_14px_30px_rgba(20,20,20,0.14)]',
                 )}
+                style={{ backfaceVisibility: 'hidden', WebkitBackfaceVisibility: 'hidden' }}
               >
                 {/* Top Meta Row */}
                 <div className="relative z-10 flex w-full items-center justify-between gap-2">
@@ -708,6 +771,7 @@ export function DomainDeck({
               </button>
             );
           })}
+          </div>
         </div>
 
         {/* Navigation Controls + Live Position + Scroll Progress */}

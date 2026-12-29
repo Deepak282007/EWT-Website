@@ -56,7 +56,7 @@ import {
 } from '@/data/memberPortal';
 import { useSiteContent } from '@/lib/cms-store';
 import { generateReadablePassword, generateSalt, hashMemberPassword } from '@/lib/auth-hash';
-import { isSupabaseConfigured } from '@/lib/supabase';
+import { getSupabaseClient, isSupabaseConfigured } from '@/lib/supabase';
 import { cn } from '@/lib/utils';
 
 const ACTIVITY_CATEGORIES: ActivityCategory[] = [
@@ -128,6 +128,11 @@ export function AdminHoursPanel() {
   const [syncBusy, setSyncBusy] = useState(false);
   const [sbAdminActive, setSbAdminActive] = useState(false);
   const [sbAdminEmail, setSbAdminEmail] = useState<string | null>(null);
+  const [showSbConnect, setShowSbConnect] = useState(false);
+  const [sbEmailInput, setSbEmailInput] = useState('');
+  const [sbPassInput, setSbPassInput] = useState('');
+  const [sbConnectBusy, setSbConnectBusy] = useState(false);
+  const [sbConnectError, setSbConnectError] = useState<string | null>(null);
   const [autoSyncState, setAutoSyncState] = useState<'idle' | 'syncing' | 'synced' | 'error'>('idle');
   const [autoSyncError, setAutoSyncError] = useState<string | null>(null);
   const rosterRef = useRef<MemberProfile[]>(roster);
@@ -690,7 +695,65 @@ export function AdminHoursPanel() {
     setStatusNote(`Exported full ${roster.length}-member × ${columns.length}-event matrix CSV.`);
   }
 
+  async function handleConnectSupabase(e: FormEvent) {
+    e.preventDefault();
+    const client = getSupabaseClient();
+    if (!client) {
+      setSbConnectError('Supabase is not configured in this build.');
+      return;
+    }
+    setSbConnectBusy(true);
+    setSbConnectError(null);
+    try {
+      const { data, error } = await client.auth.signInWithPassword({
+        email: sbEmailInput.trim(),
+        password: sbPassInput,
+      });
+      if (error || !data.user) {
+        setSbConnectError(error?.message ?? 'Invalid Supabase email or password.');
+        return;
+      }
+      const { data: profile } = await client
+        .from('profiles')
+        .select('role')
+        .eq('id', data.user.id)
+        .single();
+      if (!profile || !['admin', 'faculty'].includes(profile.role)) {
+        await client.auth.signOut();
+        setSbConnectError('This account does not have admin or faculty role in public.profiles.');
+        return;
+      }
+      setSbAdminActive(true);
+      setSbAdminEmail(data.user.email ?? sbEmailInput.trim());
+      setShowSbConnect(false);
+      setSbPassInput('');
+      setAutoSyncError(null);
+      setAutoSyncState('syncing');
+      const syncRes = await syncRosterToSupabase(rosterRef.current, columnsRef.current);
+      if (syncRes.ok) {
+        setAutoSyncState('synced');
+        setStatusNote(`Connected as ${data.user.email} and synced ${syncRes.count} members + ${columnsRef.current.length} event columns live to Supabase.`);
+      } else {
+        setAutoSyncState('error');
+        setAutoSyncError(syncRes.error);
+        setStatusNote(`Connected, but sync failed: ${syncRes.error}`);
+      }
+    } finally {
+      setSbConnectBusy(false);
+    }
+  }
+
   async function handleSyncSupabase() {
+    if (!sbAdminActive) {
+      setShowSbConnect(true);
+      setSbConnectError(null);
+      setAutoSyncState('idle');
+      setAutoSyncError(null);
+      setStatusNote(
+        'Enter your Supabase admin email & password above to authorize live writes to ewt_event_columns and ewt_members.',
+      );
+      return;
+    }
     setSyncBusy(true);
     setAutoSyncState('syncing');
     try {
@@ -702,11 +765,15 @@ export function AdminHoursPanel() {
       } else {
         setAutoSyncState('error');
         setAutoSyncError(res.error);
-        setStatusNote(
-          !sbAdminActive
-            ? `Sync blocked (${res.error}). Sign out and sign in with your Supabase admin email so live writes are authorized.`
-            : `Sync failed: ${res.error}`,
-        );
+        const isRls = /row-level security/i.test(res.error);
+        if (isRls) {
+          setShowSbConnect(true);
+          setStatusNote(
+            'RLS blocked write: confirm your Supabase user has role "admin" or "faculty" in public.profiles.',
+          );
+        } else {
+          setStatusNote(`Sync failed: ${res.error}`);
+        }
       }
     } finally {
       setSyncBusy(false);
@@ -861,9 +928,61 @@ export function AdminHoursPanel() {
                 ? 'Auto-syncing hours live to Supabase…'
                 : sbAdminActive
                   ? `Auto-sync live${sbAdminEmail ? ` (${sbAdminEmail})` : ''}: every hour edit saves instantly to Supabase for all members.`
-                  : 'Local browser only: sign out and sign in with your Supabase admin email so hour edits appear on member phones & laptops immediately.'}
+                  : 'Local browser only: connect your Supabase admin email so hour edits sync live to every member device.'}
           </span>
+          {!sbAdminActive && isSupabaseConfigured && (
+            <button
+              type="button"
+              onClick={() => setShowSbConnect((v) => !v)}
+              className="inline-flex min-h-[30px] items-center rounded-full bg-espresso px-3 text-[12px] font-semibold text-cream transition-colors hover:bg-coral hover:text-espresso"
+            >
+              {showSbConnect ? 'Hide login' : 'Connect Supabase'}
+            </button>
+          )}
         </div>
+
+        {/* Inline Supabase Admin Auth drawer so you can authorize live writes without signing out */}
+        {showSbConnect && !sbAdminActive && isSupabaseConfigured && (
+          <form
+            onSubmit={handleConnectSupabase}
+            className="mt-3 flex flex-wrap items-end gap-2.5 rounded-[16px] border border-espresso/15 bg-cream p-4"
+          >
+            <label className="flex min-w-[200px] flex-1 flex-col gap-1 text-[12px] font-medium text-ink-2">
+              Supabase Admin Email
+              <input
+                type="email"
+                required
+                value={sbEmailInput}
+                onChange={(e) => setSbEmailInput(e.target.value)}
+                placeholder="admin@tcet.edu.in"
+                className="min-h-[38px] rounded-[10px] border border-espresso/20 bg-white px-3 text-[13.5px] text-espresso"
+              />
+            </label>
+            <label className="flex min-w-[180px] flex-1 flex-col gap-1 text-[12px] font-medium text-ink-2">
+              Password
+              <input
+                type="password"
+                required
+                value={sbPassInput}
+                onChange={(e) => setSbPassInput(e.target.value)}
+                placeholder="Supabase password"
+                className="min-h-[38px] rounded-[10px] border border-espresso/20 bg-white px-3 text-[13.5px] text-espresso"
+              />
+            </label>
+            <button
+              type="submit"
+              disabled={sbConnectBusy}
+              className="inline-flex min-h-[38px] items-center rounded-full bg-espresso px-4 text-[12.5px] font-semibold text-cream hover:bg-coral hover:text-espresso disabled:opacity-60"
+            >
+              {sbConnectBusy ? 'Connecting…' : 'Connect & sync all'}
+            </button>
+            {sbConnectError && (
+              <p role="alert" className="w-full text-[12.5px] font-medium text-stamp-ink">
+                {sbConnectError}
+              </p>
+            )}
+          </form>
+        )}
 
         {/* Status or Issued Credentials Banner */}
         {issuedCred && (

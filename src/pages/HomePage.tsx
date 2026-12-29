@@ -6,7 +6,7 @@ import { ScrollTrigger } from 'gsap/ScrollTrigger';
 import { useSnapshot } from '@/hooks/useSnapshot';
 import { useSiteContent } from '@/lib/cms-store';
 import { usePageMeta } from '@/hooks/usePageMeta';
-import { useMobileAutoScroll, useMobileRibbon3D } from '@/hooks/useMobileRibbon';
+import { useMobileAutoScroll } from '@/hooks/useMobileRibbon';
 import { SourceChip } from '@/components/SourceChip';
 import { ScrollMorphHero, type ScrollMorphItem } from '@/components/ui/scroll-morph-hero';
 import { cn } from '@/lib/utils';
@@ -274,20 +274,7 @@ export default function HomePage() {
     return row;
   });
 
-  // Mobile 3D perspective carousel physics for team spotlight rail
-  useMobileRibbon3D(teamRailRef, {
-    itemSelector: '.team-rail-card',
-    arcY: 14,
-    depthZ: 28,
-    tiltY: 11,
-    tiltZ: 2.4,
-    centerScale: 0.04,
-    maxWidth: 1024,
-    autoScrollSpeed: 40,
-    pauseAtEdgeMs: 900,
-    resumeIdleMs: 2200,
-  });
-
+  // Voices rail keeps gentle mobile auto-scroll; #team uses GPU CSS marquee below for 60fps zero-jitter glide
   useMobileAutoScroll(voicesRailRef, { maxWidth: 640, speedPxPerSec: 32, pauseAtEdgeMs: 1100, resumeIdleMs: 2200 });
 
   usePageMeta(
@@ -776,46 +763,84 @@ export default function HomePage() {
           </div>
         </div>
 
-        <ul
-          ref={teamRailRef}
-          aria-label="Chapter leadership portraits"
-          className="rail-3d rail-3d-track no-scrollbar spread mt-14 flex snap-x snap-mandatory gap-6 overflow-x-auto pb-8 pt-2 lg:grid lg:grid-cols-4 lg:gap-8 lg:overflow-visible lg:pb-0 lg:pt-0"
-        >
-          {TEAM_SPOTLIGHT.map((person) => (
-            <li
-              key={person.name}
-              className="team-rail-card touch-card-spring flex w-[238px] shrink-0 snap-center flex-col will-change-transform sm:w-[276px] lg:w-auto"
-            >
-              <Link to={person.to} className="group block">
-                <div
-                  className={cn(
-                    person.mask,
-                    'aspect-[4/5] w-full',
-                    person.lightFrame && 'ring-1 ring-inset ring-espresso/10',
-                  )}
-                >
-                  <img
-                    src={person.img}
-                    alt={person.alt}
-                    loading="lazy"
-                    decoding="async"
+        <div className="overflow-x-clip pb-8 pt-2 lg:overflow-visible lg:pb-0 lg:pt-0">
+          <ul
+            ref={teamRailRef}
+            aria-label="Chapter leadership portraits"
+            className="ewt-team-marquee spread mt-10 flex w-max gap-6 lg:mt-14 lg:grid lg:w-full lg:grid-cols-4 lg:gap-8"
+          >
+            {TEAM_SPOTLIGHT.map((person) => (
+              <li
+                key={person.name}
+                className="team-rail-card flex w-[238px] shrink-0 flex-col sm:w-[272px] lg:w-auto"
+              >
+                <Link to={person.to} className="group block">
+                  <div
                     className={cn(
-                      'h-full w-full transition-transform duration-300 group-hover:scale-[1.02]',
-                      person.imgClass ?? 'object-cover object-top',
+                      person.mask,
+                      'aspect-[4/5] w-full',
+                      person.lightFrame && 'ring-1 ring-inset ring-espresso/10',
                     )}
-                  />
-                </div>
-                <div className="mt-4 flex items-center gap-2.5">
-                  <span aria-hidden="true" className={cn('h-3 w-3 shrink-0 rounded-full', person.dot)} />
-                  <h3 className="font-display text-[20px] tracking-[-0.015em] text-espresso group-hover:text-brass-ink">
-                    {person.name}
-                  </h3>
-                </div>
-                <p className="mt-1 text-[14px] text-ink-2">{person.role}</p>
-              </Link>
-            </li>
-          ))}
-        </ul>
+                  >
+                    <img
+                      src={person.img}
+                      alt={person.alt}
+                      loading="lazy"
+                      decoding="async"
+                      className={cn(
+                        'h-full w-full transition-transform duration-300 group-hover:scale-[1.02]',
+                        person.imgClass ?? 'object-cover object-top',
+                      )}
+                    />
+                  </div>
+                  <div className="mt-4 flex items-center gap-2.5">
+                    <span aria-hidden="true" className={cn('h-3 w-3 shrink-0 rounded-full', person.dot)} />
+                    <h3 className="font-display text-[20px] tracking-[-0.015em] text-espresso group-hover:text-brass-ink">
+                      {person.name}
+                    </h3>
+                  </div>
+                  <p className="mt-1 text-[14px] text-ink-2">{person.role}</p>
+                </Link>
+              </li>
+            ))}
+            {/* Seamless mobile loop clone (hidden on desktop grid and from screen readers) */}
+            {TEAM_SPOTLIGHT.map((person) => (
+              <li
+                key={`${person.name}-clone`}
+                aria-hidden="true"
+                className="team-rail-card flex w-[238px] shrink-0 flex-col sm:w-[272px] lg:hidden"
+              >
+                <Link to={person.to} tabIndex={-1} className="group block">
+                  <div
+                    className={cn(
+                      person.mask,
+                      'aspect-[4/5] w-full',
+                      person.lightFrame && 'ring-1 ring-inset ring-espresso/10',
+                    )}
+                  >
+                    <img
+                      src={person.img}
+                      alt=""
+                      loading="lazy"
+                      decoding="async"
+                      className={cn(
+                        'h-full w-full',
+                        person.imgClass ?? 'object-cover object-top',
+                      )}
+                    />
+                  </div>
+                  <div className="mt-4 flex items-center gap-2.5">
+                    <span aria-hidden="true" className={cn('h-3 w-3 shrink-0 rounded-full', person.dot)} />
+                    <span className="font-display text-[20px] tracking-[-0.015em] text-espresso">
+                      {person.name}
+                    </span>
+                  </div>
+                  <p className="mt-1 text-[14px] text-ink-2">{person.role}</p>
+                </Link>
+              </li>
+            ))}
+          </ul>
+        </div>
 
         <div className="spread mt-10 flex justify-center">
           <Link to="/team#leaders" className="btn-arch-inv">

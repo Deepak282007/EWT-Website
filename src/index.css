@@ -1467,4 +1467,40 @@ details[open] .scrawl-btn-circle {
   transform-style: preserve-3d;
 }
 
+/* Butter-smooth GPU compositor auto side-scroll for mobile Home leadership rail */
+@keyframes ewt-team-marquee {
+  from {
+    transform: translate3d(0, 0, 0);
+  }
+  to {
+    transform: translate3d(-50%, 0, 0);
+  }
+}
+
+.ewt-team-marquee {
+  animation: ewt-team-marquee 20s linear infinite;
+  will-change: transform;
+}
+
+.ewt-team-marquee:hover,
+.ewt-team-marquee:active,
+.ewt-team-marquee:focus-within {
+  animation-play-state: paused;
+}
+
+@media (min-width: 1024px) {
+  .ewt-team-marquee {
+    animation: none;
+    transform: none;
+    will-change: auto;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ewt-team-marquee {
+    animation: none;
+    transform: none;
+  }
+}
+
 
