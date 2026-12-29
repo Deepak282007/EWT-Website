@@ -9,10 +9,67 @@ export const CMS_STORAGE_KEY = 'ewt_site_content_published_v1';
 export const CMS_DRAFT_KEY = 'ewt_site_content_draft_v1';
 export const CMS_REVISIONS_KEY = 'ewt_site_content_revisions_v1';
 export const CMS_UPDATED_EVENT = 'ewt-site-content-updated';
+export const CMS_REALTIME_CHANNEL = 'ewt-cms-sync-live';
 
 const CMS_TABLE_KEY = 'main';
 const CMS_REVISIONS_TABLE_KEY = 'revisions';
 const MAX_REVISIONS = 10;
+
+export type CmsSyncState = 'idle' | 'syncing' | 'synced' | 'error';
+
+/** Broadcasts a lightweight non-PII ping so open phones immediately pull live CMS or snapshot edits. */
+export async function notifyCmsUpdatedRemote(event: 'content-updated' | 'snapshot-updated'): Promise<void> {
+  const sb = getSupabaseClient();
+  if (!sb) return;
+  try {
+    const channel = sb.channel(CMS_REALTIME_CHANNEL);
+    await new Promise<void>((resolve) => {
+      const timer = setTimeout(() => {
+        void sb.removeChannel(channel);
+        resolve();
+      }, 2000);
+      channel.subscribe((status) => {
+        if (status === 'SUBSCRIBED') {
+          void channel
+            .send({ type: 'broadcast', event, payload: { at: Date.now() } })
+            .finally(() => {
+              clearTimeout(timer);
+              setTimeout(() => void sb.removeChannel(channel), 250);
+              resolve();
+            });
+        } else if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT') {
+          clearTimeout(timer);
+          void sb.removeChannel(channel);
+          resolve();
+        }
+      });
+    });
+  } catch {
+    // best effort ping; mount/focus refresh still catches updates
+  }
+}
+
+/** Subscribes to live CMS/snapshot update pings across all devices. */
+export function subscribeCmsUpdatesRemote(
+  event: 'content-updated' | 'snapshot-updated',
+  onUpdate: () => void,
+): () => void {
+  const sb = getSupabaseClient();
+  if (!sb) return () => undefined;
+  try {
+    const channel = sb
+      .channel(CMS_REALTIME_CHANNEL)
+      .on('broadcast', { event }, () => {
+        onUpdate();
+      })
+      .subscribe();
+    return () => {
+      void sb.removeChannel(channel);
+    };
+  } catch {
+    return () => undefined;
+  }
+}
 
 export interface CmsRevision {
   id: string;
@@ -23,9 +80,69 @@ export interface CmsRevision {
 }
 
 const listeners = new Set<() => void>();
+const syncListeners = new Set<() => void>();
 let cachedPublished: SiteContent | null = null;
 let cachedDraft: SiteContent | null = null;
 let remoteFetchPromise: Promise<SiteContent | null> | null = null;
+let autoSyncTimer: ReturnType<typeof setTimeout> | null = null;
+let pendingAutoSyncContent: SiteContent | null = null;
+let currentSyncState: CmsSyncState = 'idle';
+let currentSyncError: string | null = null;
+
+function setCmsSyncStatus(state: CmsSyncState, error: string | null = null) {
+  currentSyncState = state;
+  currentSyncError = error;
+  syncListeners.forEach((fn) => fn());
+}
+
+async function hasActiveSupabaseAdminSession(): Promise<boolean> {
+  const sb = getSupabaseClient();
+  if (!sb) return false;
+  try {
+    const { data } = await sb.auth.getSession();
+    return Boolean(data.session?.user);
+  } catch {
+    return false;
+  }
+}
+
+function scheduleCmsAutoSync(next: SiteContent) {
+  if (!isSupabaseConfigured || typeof window === 'undefined') return;
+  pendingAutoSyncContent = next;
+  if (autoSyncTimer !== null) globalThis.clearTimeout(autoSyncTimer);
+  autoSyncTimer = globalThis.setTimeout(async () => {
+    const payload = pendingAutoSyncContent;
+    pendingAutoSyncContent = null;
+    autoSyncTimer = null;
+    if (!payload) return;
+    const hasSession = await hasActiveSupabaseAdminSession();
+    if (!hasSession) return;
+    const sb = getSupabaseClient();
+    if (!sb) return;
+    setCmsSyncStatus('syncing', null);
+    try {
+      const { error } = await sb.from('site_state').upsert({
+        key: CMS_TABLE_KEY,
+        data: payload,
+        updated_at: new Date().toISOString(),
+      });
+      if (error) {
+        setCmsSyncStatus('error', error.message);
+        return;
+      }
+      // Keep local published cache aligned once live sync succeeds
+      cachedPublished = payload;
+      cachedDraft = null;
+      safeSetStorage(CMS_STORAGE_KEY, JSON.stringify(payload));
+      safeSetStorage(CMS_DRAFT_KEY, '');
+      setCmsSyncStatus('synced', null);
+      notify();
+      void notifyCmsUpdatedRemote('content-updated');
+    } catch (err) {
+      setCmsSyncStatus('error', err instanceof Error ? err.message : 'Auto-sync failed');
+    }
+  }, 700);
+}
 
 function mergeWithDefaults(partial: Partial<SiteContent> | null | undefined): SiteContent {
   if (!partial || typeof partial !== 'object') return DEFAULT_SITE_CONTENT;
@@ -208,7 +325,7 @@ function makeRevision(content: SiteContent, note: string): CmsRevision {
   };
 }
 
-/** Saves edits into the ADMIN DRAFT (live public site stays unchanged until published). */
+/** Saves edits into the ADMIN DRAFT and auto-syncs live to Supabase when signed in as Admin. */
 export function saveDraftSiteContent(next: SiteContent): SiteContent {
   const stamped: SiteContent = {
     ...next,
@@ -217,6 +334,7 @@ export function saveDraftSiteContent(next: SiteContent): SiteContent {
   cachedDraft = stamped;
   safeSetStorage(CMS_DRAFT_KEY, JSON.stringify(stamped));
   notify();
+  scheduleCmsAutoSync(stamped);
   return stamped;
 }
 
@@ -279,6 +397,8 @@ export async function publishDraftSiteContent(
           data: { revisions: nextRevs },
           updated_at: new Date().toISOString(),
         });
+        setCmsSyncStatus('synced', null);
+        void notifyCmsUpdatedRemote('content-updated');
         return { ok: true, published, remoteSynced: true };
       } catch (err) {
         return {
@@ -336,6 +456,8 @@ export async function rollbackToRevision(
             data: { revisions: nextRevs },
             updated_at: new Date().toISOString(),
           });
+          setCmsSyncStatus('synced', null);
+          void notifyCmsUpdatedRemote('content-updated');
           return { ok: true, published: restored, remoteSynced: true };
         }
       } catch {
@@ -377,6 +499,7 @@ export async function fetchSiteContentFromRemote(): Promise<SiteContent | null> 
             if (mainRow?.data) {
               const merged = mergeWithDefaults(mainRow.data as Partial<SiteContent>);
               cachedPublished = merged;
+              safeSetStorage(CMS_STORAGE_KEY, JSON.stringify(merged));
               notify();
               return merged;
             }
@@ -432,7 +555,7 @@ export function subscribeSiteContent(fn: () => void): () => void {
   return () => listeners.delete(fn);
 }
 
-/** Public-facing hook: returns live PUBLISHED content across all pages. */
+/** Public-facing hook: returns live PUBLISHED content across all pages and updates in real time. */
 export function useSiteContent(): SiteContent {
   const [content, setContent] = useState<SiteContent>(() => getSiteContent());
 
@@ -448,28 +571,41 @@ export function useSiteContent(): SiteContent {
         sync();
       }
     };
-    window.addEventListener('storage', onStorage);
-    if (!safeGetStorage(CMS_STORAGE_KEY) && !safeGetStorage(CMS_LEGACY_KEY)) {
-      fetchSiteContentFromRemote().then(() => {
+    const pullRemote = () => {
+      void fetchSiteContentFromRemote().then(() => {
         if (active) sync();
       });
+    };
+    window.addEventListener('storage', onStorage);
+    window.addEventListener('focus', pullRemote);
+    window.addEventListener('online', pullRemote);
+    const unsubRealtime = subscribeCmsUpdatesRemote('content-updated', pullRemote);
+
+    // Always pull live Supabase site_state on mount so cached localStorage never goes stale
+    if (isSupabaseConfigured || (!safeGetStorage(CMS_STORAGE_KEY) && !safeGetStorage(CMS_LEGACY_KEY))) {
+      pullRemote();
     }
     return () => {
       active = false;
       unsubscribe();
+      unsubRealtime();
       window.removeEventListener('storage', onStorage);
+      window.removeEventListener('focus', pullRemote);
+      window.removeEventListener('online', pullRemote);
     };
   }, []);
 
   return content;
 }
 
-/** Admin hook: manages Draft vs Published state + Rollback history. */
+/** Admin hook: manages Draft vs Published state, live Supabase auto-sync, and Rollback history. */
 export function useAdminCmsDraft() {
   const [draft, setDraftState] = useState<SiteContent>(() => getDraftSiteContent());
   const [published, setPublishedState] = useState<SiteContent>(() => getSiteContent());
   const [hasDraft, setHasDraft] = useState<boolean>(() => hasLocalCmsDraft());
   const [revisions, setRevisions] = useState<CmsRevision[]>(() => getCmsRevisions());
+  const [syncState, setSyncState] = useState<CmsSyncState>(() => currentSyncState);
+  const [syncError, setSyncError] = useState<string | null>(() => currentSyncError);
 
   const refresh = useCallback(() => {
     setPublishedState(getSiteContent());
@@ -480,6 +616,11 @@ export function useAdminCmsDraft() {
 
   useEffect(() => {
     const unsubscribe = subscribeSiteContent(refresh);
+    const syncListener = () => {
+      setSyncState(currentSyncState);
+      setSyncError(currentSyncError);
+    };
+    syncListeners.add(syncListener);
     const onStorage = (e: StorageEvent) => {
       if (e.key === CMS_STORAGE_KEY || e.key === CMS_DRAFT_KEY || e.key === CMS_REVISIONS_KEY) {
         cachedPublished = loadPublishedSiteContent();
@@ -488,8 +629,22 @@ export function useAdminCmsDraft() {
       }
     };
     window.addEventListener('storage', onStorage);
+
+    // Hydrate Admin editor from live Supabase site_state so a second laptop never clobbers live images/copy
+    if (isSupabaseConfigured) {
+      void fetchSiteContentFromRemote().then((remote) => {
+        if (remote) {
+          setSyncState((prev) => (prev === 'idle' ? 'synced' : prev));
+          if (!hasLocalCmsDraft()) {
+            refresh();
+          }
+        }
+      });
+    }
+
     return () => {
       unsubscribe();
+      syncListeners.delete(syncListener);
       window.removeEventListener('storage', onStorage);
     };
   }, [refresh]);
@@ -510,7 +665,7 @@ export function useAdminCmsDraft() {
     return rollbackToRevision(revisionId);
   }, []);
 
-  return { draft, published, hasDraft, revisions, setDraft, publish, discard, rollback };
+  return { draft, published, hasDraft, revisions, syncState, syncError, setDraft, publish, discard, rollback };
 }
 
 export function mergeSiteContentFromJson(rawJson: string): { ok: true; content: SiteContent } | { ok: false; error: string } {

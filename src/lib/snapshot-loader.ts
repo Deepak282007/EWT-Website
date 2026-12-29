@@ -1,5 +1,6 @@
 import { SnapshotSchema, type SnapshotData } from '@/types/snapshot';
 import { FALLBACK_SNAPSHOT } from '@/data/snapshot';
+import { notifyCmsUpdatedRemote, subscribeCmsUpdatesRemote } from '@/lib/cms-store';
 import { getSupabaseClient, isSupabaseConfigured } from '@/lib/supabase';
 import { safeGetStorage, safeSetStorage } from '@/lib/utils';
 
@@ -9,6 +10,48 @@ const listeners = new Set<() => void>();
 
 let cachedSnapshot: SnapshotData | null = null;
 let inflight: Promise<SnapshotData> | null = null;
+let snapAutoTimer: ReturnType<typeof setTimeout> | null = null;
+let snapPending: SnapshotData | null = null;
+let snapRealtimeWired = false;
+
+function ensureSnapshotRealtime() {
+  if (snapRealtimeWired || typeof window === 'undefined' || !isSupabaseConfigured) return;
+  snapRealtimeWired = true;
+  subscribeCmsUpdatesRemote('snapshot-updated', () => {
+    cachedSnapshot = null;
+    inflight = null;
+    void loadSnapshot(true);
+  });
+}
+
+function scheduleSnapshotAutoSync(cleaned: SnapshotData) {
+  if (!isSupabaseConfigured || typeof window === 'undefined') return;
+  snapPending = cleaned;
+  if (snapAutoTimer !== null) globalThis.clearTimeout(snapAutoTimer);
+  snapAutoTimer = globalThis.setTimeout(async () => {
+    const payload = snapPending;
+    snapPending = null;
+    snapAutoTimer = null;
+    if (!payload) return;
+    const sb = getSupabaseClient();
+    if (!sb) return;
+    try {
+      const { data: sessionData } = await sb.auth.getSession();
+      if (!sessionData.session?.user) return;
+      const { error } = await sb
+        .from('site_state')
+        .upsert({ key: SNAPSHOT_REMOTE_KEY, data: payload, updated_at: new Date().toISOString() });
+      if (!error) {
+        safeSetStorage(DRAFT_KEY, '');
+        cachedSnapshot = payload;
+        listeners.forEach((fn) => fn());
+        void notifyCmsUpdatedRemote('snapshot-updated');
+      }
+    } catch {
+      // keep local draft safely if offline
+    }
+  }, 700);
+}
 
 export function loadDraft(): SnapshotData | null {
   const raw = safeGetStorage(DRAFT_KEY);
@@ -26,9 +69,11 @@ export function applySnapshot(data: unknown): { ok: true } | { ok: false; error:
   if (!parsed.success) {
     return { ok: false, error: parsed.error.issues[0]?.message ?? 'Invalid snapshot data' };
   }
-  cachedSnapshot = sanitizeSnapshot(parsed.data);
+  const cleaned = sanitizeSnapshot(parsed.data);
+  cachedSnapshot = cleaned;
   safeSetStorage(DRAFT_KEY, JSON.stringify(parsed.data));
   listeners.forEach((fn) => fn());
+  scheduleSnapshotAutoSync(cleaned);
   return { ok: true };
 }
 
@@ -61,8 +106,10 @@ export async function publishSnapshotToRemote(
         .from('site_state')
         .upsert({ key: SNAPSHOT_REMOTE_KEY, data: cleaned, updated_at: new Date().toISOString() });
       if (error) return { ok: false, error: error.message };
+      safeSetStorage(DRAFT_KEY, '');
       cachedSnapshot = cleaned;
       listeners.forEach((fn) => fn());
+      void notifyCmsUpdatedRemote('snapshot-updated');
     }
   }
   return { ok: true };
@@ -122,10 +169,11 @@ function sanitizeSnapshot(data: SnapshotData): SnapshotData {
   };
 }
 
-export async function loadSnapshot(): Promise<SnapshotData> {
-  if (cachedSnapshot) return cachedSnapshot;
-  if (inflight) return inflight;
-  const draft = loadDraft();
+export async function loadSnapshot(forceRemote = false): Promise<SnapshotData> {
+  ensureSnapshotRealtime();
+  if (!forceRemote && cachedSnapshot) return cachedSnapshot;
+  if (!forceRemote && inflight) return inflight;
+  const draft = forceRemote ? null : loadDraft();
   if (draft) {
     cachedSnapshot = sanitizeSnapshot(draft);
     return cachedSnapshot;

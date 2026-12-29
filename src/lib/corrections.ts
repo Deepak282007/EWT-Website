@@ -20,10 +20,88 @@ export interface CorrectionRequest {
 
 export const CORRECTIONS_STORAGE_KEY = 'ewt_correction_requests_v1';
 export const CORRECTIONS_UPDATED_EVENT = 'ewt-corrections-updated';
+const CORRECTIONS_REALTIME_CHANNEL = 'ewt-corrections-live';
 
 function emit() {
   if (typeof window !== 'undefined') {
     window.dispatchEvent(new CustomEvent(CORRECTIONS_UPDATED_EVENT));
+  }
+}
+
+async function notifyCorrectionsRemote(): Promise<void> {
+  const sb = getSupabaseClient();
+  if (!sb) return;
+  try {
+    const ch = sb.channel(CORRECTIONS_REALTIME_CHANNEL);
+    await new Promise<void>((resolve) => {
+      const t = setTimeout(() => {
+        void sb.removeChannel(ch);
+        resolve();
+      }, 1500);
+      ch.subscribe((status) => {
+        if (status === 'SUBSCRIBED') {
+          void ch
+            .send({ type: 'broadcast', event: 'corrections-updated', payload: { at: Date.now() } })
+            .finally(() => {
+              clearTimeout(t);
+              setTimeout(() => void sb.removeChannel(ch), 200);
+              resolve();
+            });
+        } else if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT') {
+          clearTimeout(t);
+          void sb.removeChannel(ch);
+          resolve();
+        }
+      });
+    });
+  } catch {
+    // best effort ping
+  }
+}
+
+export function subscribeCorrectionsRemote(onUpdate: () => void): () => void {
+  const sb = getSupabaseClient();
+  if (!sb) return () => undefined;
+  try {
+    const ch = sb
+      .channel(CORRECTIONS_REALTIME_CHANNEL)
+      .on('broadcast', { event: 'corrections-updated' }, () => onUpdate())
+      .subscribe();
+    return () => {
+      void sb.removeChannel(ch);
+    };
+  } catch {
+    return () => undefined;
+  }
+}
+
+export async function fetchCorrectionsFromSupabase(): Promise<CorrectionRequest[] | null> {
+  const sb = getSupabaseClient();
+  if (!sb) return null;
+  try {
+    const { data, error } = await sb
+      .from('ewt_correction_requests')
+      .select('*')
+      .order('created_at', { ascending: false });
+    if (error || !Array.isArray(data)) return null;
+    const mapped: CorrectionRequest[] = data.map((r: Record<string, unknown>) => ({
+      id: String(r.id ?? ''),
+      username: String(r.username ?? ''),
+      memberName: String(r.member_name ?? ''),
+      rollNo: String(r.roll_no ?? ''),
+      classDiv: String(r.class_div ?? ''),
+      eventTitle: String(r.event_title ?? 'General hour record'),
+      requestedHours: r.requested_hours === null || r.requested_hours === undefined ? null : Number(r.requested_hours),
+      message: String(r.message ?? ''),
+      status: (r.status as CorrectionStatus) ?? 'pending',
+      adminNote: typeof r.admin_note === 'string' ? r.admin_note : undefined,
+      createdAt: String(r.created_at ?? new Date().toISOString()),
+      resolvedAt: typeof r.resolved_at === 'string' ? r.resolved_at : undefined,
+    }));
+    saveCorrectionRequests(mapped);
+    return mapped;
+  } catch {
+    return null;
   }
 }
 
@@ -93,6 +171,7 @@ export async function submitCorrectionRequest(input: {
           status: request.status,
           created_at: request.createdAt,
         });
+        void notifyCorrectionsRemote();
       } catch {
         // local request is still saved so member receives confirmation
       }
@@ -132,6 +211,7 @@ export async function updateCorrectionRequestStatus(
             resolved_at: status === 'pending' ? null : now,
           })
           .eq('id', id);
+        void notifyCorrectionsRemote();
       } catch {
         // local update already persisted
       }
@@ -144,5 +224,17 @@ export async function updateCorrectionRequestStatus(
 export function deleteCorrectionRequest(id: string): CorrectionRequest[] {
   const next = loadCorrectionRequests().filter((req) => req.id !== id);
   saveCorrectionRequests(next);
+  if (isSupabaseConfigured) {
+    const sb = getSupabaseClient();
+    if (sb) {
+      void sb
+        .from('ewt_correction_requests')
+        .delete()
+        .eq('id', id)
+        .then(() => {
+          void notifyCorrectionsRemote();
+        });
+    }
+  }
   return next;
 }

@@ -145,8 +145,12 @@ function ImageField({
     setError(null);
     try {
       onChange(isSupabaseConfigured ? await uploadMediaToSupabase(file, 'images') : await fileToWebpDataUrl(file));
-    } catch {
-      setError('Could not upload that image. Try JPG, PNG, or WebP.');
+    } catch (err) {
+      setError(
+        err instanceof Error
+          ? `Upload failed: ${err.message}`
+          : 'Could not upload that image. Try JPG, PNG, or WebP.',
+      );
     } finally {
       setBusy(false);
     }
@@ -269,6 +273,8 @@ export default function AdminPage() {
     draft: cms,
     hasDraft: hasCmsDraft,
     revisions: cmsRevisions,
+    syncState: cmsSyncState,
+    syncError: cmsSyncError,
     setDraft: commitCms,
     publish: publishCms,
     discard: discardCms,
@@ -307,25 +313,58 @@ export default function AdminPage() {
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
   const [authBusy, setAuthBusy] = useState(false);
-  const [signedIn, setSignedIn] = useState<boolean>(() => isAdminSessionActive());
+  // When Supabase is configured, require a real persistent Supabase Auth session so
+  // hours, images, events & site edits all auto-sync from ONE single login.
+  const requireSupabaseLogin = IS_CONFIGURED || isStrictSupabaseAuth;
+  const [signedIn, setSignedIn] = useState<boolean>(() =>
+    requireSupabaseLogin ? false : isAdminSessionActive(),
+  );
+  const [checkingSession, setCheckingSession] = useState<boolean>(() => requireSupabaseLogin);
 
   useEffect(() => {
     const client = getSupabaseClient();
-    if (!client) return;
+    if (!client) {
+      setCheckingSession(false);
+      return;
+    }
     let active = true;
-    client.auth.getSession().then(async ({ data }) => {
-      if (!active || !data.session?.user) return;
+
+    const verifyUser = async (userId: string | undefined) => {
+      if (!userId) {
+        if (active) {
+          setSignedIn(false);
+          setCheckingSession(false);
+        }
+        return;
+      }
       const { data: profile } = await client
         .from('profiles')
         .select('role')
-        .eq('id', data.session.user.id)
+        .eq('id', userId)
         .single();
-      if (active && profile && ['admin', 'faculty'].includes(profile.role)) {
+      if (!active) return;
+      if (profile && ['admin', 'faculty'].includes(profile.role)) {
+        clearAdminSession();
         setSignedIn(true);
+      } else {
+        setSignedIn(false);
       }
-    }).catch(() => undefined);
+      setCheckingSession(false);
+    };
+
+    client.auth.getSession()
+      .then(({ data }) => verifyUser(data.session?.user?.id))
+      .catch(() => {
+        if (active) setCheckingSession(false);
+      });
+
+    const { data: authSub } = client.auth.onAuthStateChange((_event, session) => {
+      void verifyUser(session?.user?.id);
+    });
+
     return () => {
       active = false;
+      authSub.subscription.unsubscribe();
     };
   }, []);
   const [openEvent, setOpenEvent] = useState<number | null>(null);
@@ -451,8 +490,8 @@ export default function AdminPage() {
     setNotice(null);
     setAuthBusy(true);
     try {
-      // 1. Allow single-admin local gate ONLY when strict Supabase Auth mode is NOT enabled
-      if (!isStrictSupabaseAuth && (!IS_CONFIGURED || !email.includes('@'))) {
+      // 1. Local fallback gate is ONLY used when Supabase is not configured at all
+      if (!requireSupabaseLogin) {
         const res = await verifySingleAdminLogin(email, password);
         if (!res.ok) {
           setNotice(res.error);
@@ -463,15 +502,15 @@ export default function AdminPage() {
         return;
       }
 
-      if (isStrictSupabaseAuth && !email.includes('@')) {
-        setNotice('Strict Supabase Auth is enabled. Sign in with your admin email address.');
+      if (!email.includes('@')) {
+        setNotice('Sign in once with your Supabase admin email (e.g. tcetewt@gmail.com) so hours, images & edits auto-sync everywhere.');
         return;
       }
 
-      // 2. Production Supabase Auth (email + password mapped to admin/faculty profile)
+      // 2. Single persistent Supabase Auth login (auto-refreshes session & powers live DB + Storage)
       const client = getSupabaseClient();
       if (!client) return;
-      const { data, error } = await client.auth.signInWithPassword({ email, password });
+      const { data, error } = await client.auth.signInWithPassword({ email: email.trim(), password });
       if (error || !data.user) {
         setNotice(error?.message ?? 'Sign-in failed.');
         return;
@@ -511,6 +550,14 @@ export default function AdminPage() {
     setNotice(null);
   }
 
+  if (checkingSession) {
+    return (
+      <div className="graph-paper flex min-h-svh items-center justify-center bg-cream text-espresso">
+        <p className="font-mono-label text-[13px] text-ink-2">Checking saved admin session…</p>
+      </div>
+    );
+  }
+
   if (!signedIn) {
     return (
       <div className="graph-paper min-h-svh bg-cream text-espresso">
@@ -519,7 +566,7 @@ export default function AdminPage() {
             <div className="flex items-center justify-between gap-3">
               <span className="inline-flex items-center gap-1.5 rounded-full bg-espresso px-3.5 py-1.5 font-mono-label text-[12px] text-mustard">
                 <ShieldCheck className="h-3.5 w-3.5" aria-hidden="true" />
-                <span>{isStrictSupabaseAuth ? 'Supabase Auth (strict)' : 'Single admin access'}</span>
+                <span>{requireSupabaseLogin ? 'One-time admin login' : 'Single admin access'}</span>
               </span>
               <Link
                 to="/member"
@@ -532,16 +579,16 @@ export default function AdminPage() {
               Admin sign in
             </h1>
             <p className="mt-3 text-[15px] leading-relaxed text-ink-2">
-              {IS_CONFIGURED
-                ? 'Sign in with your single admin ID or configured Supabase admin email.'
+              {requireSupabaseLogin
+                ? 'Sign in once with your Supabase admin email & password. This browser stays signed in automatically and auto-syncs hours, images, events, and site edits live to every phone.'
                 : 'Enter the single TCET-EWT admin user ID and password to manage member hours, events, team profiles, and site content.'}
             </p>
             <form onSubmit={handleSignIn} className="mt-6 space-y-5">
-              <Field label={IS_CONFIGURED ? 'Admin user ID or email' : 'Admin user ID'}>
+              <Field label={requireSupabaseLogin ? 'Supabase admin email' : 'Admin user ID'}>
                 <input
                   id="admin-email"
-                  type="text"
-                  autoComplete="username"
+                  type={requireSupabaseLogin ? 'email' : 'text'}
+                  autoComplete={requireSupabaseLogin ? 'email' : 'username'}
                   required
                   value={email}
                   onChange={(e) => {
@@ -549,7 +596,7 @@ export default function AdminPage() {
                     setNotice(null);
                   }}
                   className="register-input font-mono text-[14.5px]"
-                  placeholder={IS_CONFIGURED ? 'Admin ID or email' : 'Enter admin user ID'}
+                  placeholder={requireSupabaseLogin ? 'tcetewt@gmail.com' : 'Enter admin user ID'}
                 />
               </Field>
               <Field label="Password">
@@ -663,10 +710,28 @@ export default function AdminPage() {
             onClick={() => setTab('Publish & media')}
             className="rounded-[16px] bg-cream/10 px-4 py-3 text-left transition-colors hover:bg-cream/15"
           >
-            <span className="block font-mono-label text-[11px] uppercase text-cream/65">Site content</span>
+            <span className="block font-mono-label text-[11px] uppercase text-cream/65">Images &amp; site</span>
             <span className="mt-1 flex items-center gap-1.5 text-[14px] font-semibold text-cream">
-              <span className={cn('h-2 w-2 rounded-full', hasCmsDraft ? 'bg-coral' : 'bg-sage-chip')} aria-hidden="true" />
-              {hasCmsDraft ? 'Draft pending publish' : 'All changes live'}
+              <span
+                className={cn(
+                  'h-2 w-2 rounded-full',
+                  cmsSyncState === 'error'
+                    ? 'bg-coral'
+                    : cmsSyncState === 'syncing'
+                      ? 'bg-mustard'
+                      : hasCmsDraft
+                        ? 'bg-mustard'
+                        : 'bg-sage-chip',
+                )}
+                aria-hidden="true"
+              />
+              {cmsSyncState === 'error'
+                ? `Sync error${cmsSyncError ? `: ${cmsSyncError}` : ''}`
+                : cmsSyncState === 'syncing'
+                  ? 'Auto-syncing live…'
+                  : hasCmsDraft
+                    ? 'Syncing draft…'
+                    : 'Auto-sync live'}
             </span>
           </button>
           <button

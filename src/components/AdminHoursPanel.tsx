@@ -19,7 +19,9 @@ import {
 import {
   CORRECTIONS_UPDATED_EVENT,
   deleteCorrectionRequest,
+  fetchCorrectionsFromSupabase,
   loadCorrectionRequests,
+  subscribeCorrectionsRemote,
   updateCorrectionRequestStatus,
   type CorrectionRequest,
   type CorrectionStatus,
@@ -176,23 +178,28 @@ export function AdminHoursPanel() {
     };
   }, []);
 
-  // On mount: detect active Supabase Admin JWT session & pull live DB roster
+  // On mount & whenever Supabase auth state changes: keep Admin panel live-synced automatically
   useEffect(() => {
     if (!isSupabaseConfigured) return;
+    const client = getSupabaseClient();
+    if (!client) return;
     let active = true;
-    (async () => {
+
+    const hydrateRemote = async () => {
       const session = await getSupabaseAdminSession();
       if (!active) return;
       setSbAdminActive(session.hasSession);
       setSbAdminEmail(session.email);
       if (!session.hasSession) return;
 
-      const remote = await fetchRosterFromSupabase();
-      if (!active || !remote.ok) {
-        if (!remote.ok && active) {
-          setAutoSyncState('error');
-          setAutoSyncError(remote.error);
-        }
+      const [remote] = await Promise.all([
+        fetchRosterFromSupabase(),
+        fetchCorrectionsFromSupabase(),
+      ]);
+      if (!active) return;
+      if (!remote.ok) {
+        setAutoSyncState('error');
+        setAutoSyncError(remote.error);
         return;
       }
       if (remote.columns.length > 0) {
@@ -212,9 +219,21 @@ export function AdminHoursPanel() {
           'Supabase ewt_members is currently empty. Click "Sync all to Supabase" once to push your 153-member roster live.',
         );
       }
-    })();
+    };
+
+    void hydrateRemote();
+    const { data: authSub } = client.auth.onAuthStateChange((event, session) => {
+      if (!active) return;
+      setSbAdminActive(Boolean(session?.user));
+      setSbAdminEmail(session?.user?.email ?? null);
+      if (event === 'SIGNED_IN') {
+        void hydrateRemote();
+      }
+    });
+
     return () => {
       active = false;
+      authSub.subscription.unsubscribe();
       if (flushTimerRef.current !== null) window.clearTimeout(flushTimerRef.current);
     };
   }, []);
@@ -280,9 +299,13 @@ export function AdminHoursPanel() {
     const sync = () => setCorrections(loadCorrectionRequests());
     window.addEventListener(CORRECTIONS_UPDATED_EVENT, sync);
     window.addEventListener('storage', sync);
+    const unsubCorr = subscribeCorrectionsRemote(() => {
+      void fetchCorrectionsFromSupabase();
+    });
     return () => {
       window.removeEventListener(CORRECTIONS_UPDATED_EVENT, sync);
       window.removeEventListener('storage', sync);
+      unsubCorr();
     };
   }, []);
 

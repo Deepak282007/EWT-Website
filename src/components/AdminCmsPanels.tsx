@@ -137,8 +137,12 @@ export function AdminImagePicker({
       } else {
         onChange(await fileToWebpDataUrl(file));
       }
-    } catch {
-      setErr('Could not upload image. Try JPG, PNG, or WebP.');
+    } catch (err) {
+      setErr(
+        err instanceof Error
+          ? `Upload failed: ${err.message}`
+          : 'Could not upload image. Try JPG, PNG, or WebP.',
+      );
     } finally {
       setBusy(false);
     }
@@ -225,8 +229,12 @@ function AdminVideoPicker({
     try {
       const url = await uploadMediaToSupabase(file, 'videos');
       onChange(url);
-    } catch {
-      setErr('Video upload failed. Check bucket size limits and admin permissions.');
+    } catch (err) {
+      setErr(
+        err instanceof Error
+          ? `Video upload failed: ${err.message}`
+          : 'Video upload failed. Check bucket size limits and admin permissions.',
+      );
     } finally {
       setBusy(false);
     }
@@ -2216,7 +2224,7 @@ export function MediaAndPublishPanel({
         title="Draft, Publish & Backup"
         subtitle={
           isSupabaseConfigured
-            ? 'Edits auto-save as a private Draft. Click Publish changes to push live globally to Supabase and archive the previous version for rollback.'
+            ? 'Every text edit and uploaded image/video auto-syncs live to Supabase across all phones automatically. Click Save live snapshot anytime to archive a rollback checkpoint.'
             : 'Edits auto-save as a Draft first. Click Publish changes to apply to the live site and save a rollback snapshot (connect Supabase for multi-device publishing).'
         }
         action={
