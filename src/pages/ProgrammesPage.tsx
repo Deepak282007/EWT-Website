@@ -155,7 +155,7 @@ export default function ProgrammesPage() {
                     <img
                       src={safeImage}
                       alt={`${activeProg.title} field photograph`}
-                      className="h-full w-full object-cover object-top"
+                      className="h-full w-full object-cover object-top" decoding="async"
                     />
                   </div>
                 )}
@@ -244,7 +244,7 @@ export default function ProgrammesPage() {
                       src={safe}
                       alt={frame.alt}
                       loading="lazy"
-                      className="h-full w-full object-cover object-[50%_20%]"
+                      className="h-full w-full object-cover object-[50%_20%]" decoding="async"
                     />
                   </div>
                   <figcaption className="mt-2.5 flex items-baseline justify-between gap-2 px-1 pb-1 text-[13px]">

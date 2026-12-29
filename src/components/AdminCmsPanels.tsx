@@ -30,8 +30,10 @@ import { hoursToAictePoints, formatPts, type UpcomingMemberEvent } from '@/data/
 import type {
   CoreManagerProfile,
   CoreMemberProfile,
+  DomainProfile,
   FacultyProfile,
   WorkingContributor,
+  WorkingEditorProfile,
 } from '@/data/teamMedia';
 import { isSupabaseConfigured, uploadMediaToSupabase } from '@/lib/supabase';
 import { cn, getVerifiedImagePaths, moveListItem } from '@/lib/utils';
@@ -147,7 +149,7 @@ export function AdminImagePicker({
       <div className="flex flex-wrap items-start gap-3">
         <div className="h-[64px] w-[86px] shrink-0 overflow-hidden rounded-[10px] bg-cream">
           {value ? (
-            <img src={value} alt={label} className="h-full w-full object-cover object-[50%_20%]" />
+            <img src={value} alt={label} className="h-full w-full object-cover object-[50%_20%]" decoding="async" />
           ) : (
             <div className="flex h-full w-full items-center justify-center text-ink-2/50">
               <ImagePlus className="h-5 w-5" aria-hidden="true" />
@@ -441,7 +443,7 @@ export function CompletedEventsCmsPanel({
                   >
                     <span className="h-12 w-16 shrink-0 overflow-hidden rounded-[8px] bg-cream">
                       {ch.photos[0]?.src && (
-                        <img src={ch.photos[0].src} alt={ch.title} className="h-full w-full object-cover object-[50%_20%]" />
+                        <img src={ch.photos[0].src} alt={ch.title} className="h-full w-full object-cover object-[50%_20%]" decoding="async" />
                       )}
                     </span>
                     <span>
@@ -811,6 +813,88 @@ export function CompletedEventsCmsPanel({
                       extraImages={cms.extraImages}
                       onChange={(heroImage) => updateStory(idx, { heroImage })}
                     />
+                    <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+                      <LabeledField label="Chapter code">
+                        <input className={inputCls} value={s.chapterCode} onChange={(e) => updateStory(idx, { chapterCode: e.target.value })} />
+                      </LabeledField>
+                      <LabeledField label="Category">
+                        <input className={inputCls} value={s.category} onChange={(e) => updateStory(idx, { category: e.target.value as typeof s.category })} />
+                      </LabeledField>
+                      <LabeledField label="Field log partner">
+                        <input className={inputCls} value={s.fieldLog.partner} onChange={(e) => updateStory(idx, { fieldLog: { ...s.fieldLog, partner: e.target.value } })} />
+                      </LabeledField>
+                      <LabeledField label="Field log record">
+                        <input className={inputCls} value={s.fieldLog.record} onChange={(e) => updateStory(idx, { fieldLog: { ...s.fieldLog, record: e.target.value } })} />
+                      </LabeledField>
+                    </div>
+                    <div className="space-y-3 rounded-[16px] border border-rule bg-cream p-3.5">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <p className="font-mono-label text-[12px] uppercase text-espresso">
+                          Story gallery ({s.gallery.length})
+                        </p>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            updateStory(idx, {
+                              gallery: [
+                                ...s.gallery,
+                                { src: '/images/hero-editorial.webp', alt: s.title, source: 'Admin upload' },
+                              ],
+                            })
+                          }
+                          className="inline-flex min-h-[34px] items-center gap-1 rounded-full bg-espresso px-3.5 font-mono-label text-[12px] text-cream"
+                        >
+                          <Plus className="h-3.5 w-3.5" aria-hidden="true" />
+                          <span>Add gallery photo</span>
+                        </button>
+                      </div>
+                      {s.gallery.map((g, gIdx) => (
+                        <div key={`${s.slug}-g-${gIdx}`} className="space-y-2 rounded-[12px] border border-rule p-3">
+                          <div className="flex items-center justify-between">
+                            <span className="font-mono-label text-[11.5px] text-ink-2">Gallery #{gIdx + 1}</span>
+                            <button
+                              type="button"
+                              onClick={() => updateStory(idx, { gallery: s.gallery.filter((_, j) => j !== gIdx) })}
+                              className="font-mono-label text-[11.5px] text-stamp-ink"
+                            >
+                              Remove
+                            </button>
+                          </div>
+                          <AdminImagePicker
+                            label={`Gallery photo #${gIdx + 1}`}
+                            value={g.src}
+                            extraImages={cms.extraImages}
+                            onChange={(src) =>
+                              updateStory(idx, {
+                                gallery: s.gallery.map((item, j) => (j === gIdx ? { ...item, src } : item)),
+                              })
+                            }
+                          />
+                          <div className="grid gap-2 sm:grid-cols-2">
+                            <input
+                              className={inputCls}
+                              value={g.alt}
+                              placeholder="Alt text / caption"
+                              onChange={(e) =>
+                                updateStory(idx, {
+                                  gallery: s.gallery.map((item, j) => (j === gIdx ? { ...item, alt: e.target.value } : item)),
+                                })
+                              }
+                            />
+                            <input
+                              className={inputCls}
+                              value={g.source}
+                              placeholder="Source"
+                              onChange={(e) =>
+                                updateStory(idx, {
+                                  gallery: s.gallery.map((item, j) => (j === gIdx ? { ...item, source: e.target.value } : item)),
+                                })
+                              }
+                            />
+                          </div>
+                        </div>
+                      ))}
+                    </div>
                     <label className="flex items-center gap-2 text-[13px] font-medium">
                       <input
                         type="checkbox"
@@ -1127,7 +1211,7 @@ export function TeamCmsPanel({
   cms: SiteContent;
   onChange: (next: SiteContent) => void;
 }) {
-  const [section, setSection] = useState<'managers' | 'members' | 'faculty' | 'wc' | 'hero'>('managers');
+  const [section, setSection] = useState<'managers' | 'members' | 'domains' | 'faculty' | 'wc' | 'hero'>('managers');
   const [query, setQuery] = useState('');
   const [openKey, setOpenKey] = useState<string | null>(null);
 
@@ -1152,6 +1236,7 @@ export function TeamCmsPanel({
 
   const managers = cms.team.managers.map((m, idx) => ({ item: m, idx })).filter(({ item }) => matches(item.name, item.role, item.number));
   const members = cms.team.members.map((m, idx) => ({ item: m, idx })).filter(({ item }) => matches(item.name, item.role, item.number, item.deskLabel));
+  const domains = cms.team.domains.map((d, idx) => ({ item: d, idx })).filter(({ item }) => matches(item.name, item.shortLabel, item.tagline, item.head.name, item.deputyHead?.name));
   const faculty = cms.team.faculty.map((f, idx) => ({ item: f, idx })).filter(({ item }) => matches(item.fullName, item.role));
   const contributors = cms.team.contributors.map((c, idx) => ({ item: c, idx })).filter(({ item }) => matches(item.name, item.division, item.work));
   const faqs = cms.team.faqs.map((f, idx) => ({ item: f, idx })).filter(({ item }) => matches(item.q, item.a));
@@ -1162,6 +1247,7 @@ export function TeamCmsPanel({
         {([
           ['managers', `Core Managers (${cms.team.managers.length})`],
           ['members', `Core Members (${cms.team.members.length})`],
+          ['domains', `Domains (${cms.team.domains.length})`],
           ['faculty', `Faculty (${cms.team.faculty.length})`],
           ['wc', `Working Committee & FAQ`],
           ['hero', 'Hero & Group Photo'],
@@ -1238,13 +1324,116 @@ export function TeamCmsPanel({
               </LabeledField>
             </div>
           </div>
-          <div className="mt-4">
+          <div className="mt-4 space-y-3">
             <AdminImagePicker
-              label="Panoramic huddle group photo"
+              label="Panoramic chapter & faculty group photo"
               value={cms.team.huddleImage}
               extraImages={cms.extraImages}
               onChange={(huddleImage) => updateTeam({ huddleImage })}
             />
+            <LabeledField label="Group photo alt text">
+              <input className={inputCls} value={cms.team.huddleAlt} onChange={(e) => updateTeam({ huddleAlt: e.target.value })} />
+            </LabeledField>
+          </div>
+        </PanelCard>
+      )}
+
+      {section === 'domains' && (
+        <PanelCard
+          title={`Chapter Domains (${cms.team.domains.length})`}
+          subtitle="Edit every 3D domain card, staircase team photo, Head/Deputy Head portraits, bios, and event links on /team#domains."
+          action={<LivePageLink to="/team#domains" label="Open /team#domains" />}
+        >
+          <div className="space-y-4">
+            {domains.map(({ item: d, idx }) => (
+              <div key={d.id} className="space-y-3 rounded-[20px] bg-oat p-4">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <button type="button" onClick={() => setOpenKey(openKey === d.id ? null : d.id)} className="flex items-center gap-3 text-left">
+                    <span className="h-11 w-16 shrink-0 overflow-hidden rounded-[8px] bg-cream">
+                      <img src={d.teamPhoto} alt={d.name} className="h-full w-full object-cover object-[50%_25%]" decoding="async" />
+                    </span>
+                    <span>
+                      <span className="block font-display text-[20px] text-espresso">{d.number} · {d.name}</span>
+                      <span className="font-mono-label text-[12px] text-ink-2">{d.head.name}{d.deputyHead ? ` & ${d.deputyHead.name}` : ''}</span>
+                    </span>
+                  </button>
+                  <button type="button" onClick={() => setOpenKey(openKey === d.id ? null : d.id)} className="rounded-full bg-cream px-3.5 py-1.5 font-mono-label text-[12px]">
+                    {openKey === d.id ? 'Close' : 'Edit'}
+                  </button>
+                </div>
+                {openKey === d.id && (
+                  <div className="space-y-4 border-t border-rule pt-4">
+                    <div className="grid gap-3 sm:grid-cols-3">
+                      <LabeledField label="Domain name">
+                        <input className={inputCls} value={d.name} onChange={(e) => updateTeam({ domains: cms.team.domains.map((x, i) => (i === idx ? { ...x, name: e.target.value } : x)) })} />
+                      </LabeledField>
+                      <LabeledField label="Short tab label">
+                        <input className={inputCls} value={d.shortLabel} onChange={(e) => updateTeam({ domains: cms.team.domains.map((x, i) => (i === idx ? { ...x, shortLabel: e.target.value } : x)) })} />
+                      </LabeledField>
+                      <LabeledField label="Card tone">
+                        <select className={inputCls} value={d.tone} onChange={(e) => updateTeam({ domains: cms.team.domains.map((x, i) => (i === idx ? { ...x, tone: e.target.value as DomainProfile['tone'] } : x)) })}>
+                          <option value="orange">Orange</option>
+                          <option value="black">Black</option>
+                          <option value="cream">Cream</option>
+                        </select>
+                      </LabeledField>
+                      <LabeledField label="Outline background word">
+                        <input className={inputCls} value={d.bgCode} onChange={(e) => updateTeam({ domains: cms.team.domains.map((x, i) => (i === idx ? { ...x, bgCode: e.target.value } : x)) })} />
+                      </LabeledField>
+                      <LabeledField label="Tagline">
+                        <input className={inputCls} value={d.tagline} onChange={(e) => updateTeam({ domains: cms.team.domains.map((x, i) => (i === idx ? { ...x, tagline: e.target.value } : x)) })} />
+                      </LabeledField>
+                      <LabeledField label="Tags (comma separated)">
+                        <input className={inputCls} value={d.tags.join(', ')} onChange={(e) => updateTeam({ domains: cms.team.domains.map((x, i) => (i === idx ? { ...x, tags: e.target.value.split(',').map((t) => t.trim()).filter(Boolean) } : x)) })} />
+                      </LabeledField>
+                    </div>
+                    <LabeledField label="Description">
+                      <textarea rows={2} className={textAreaCls} value={d.description} onChange={(e) => updateTeam({ domains: cms.team.domains.map((x, i) => (i === idx ? { ...x, description: e.target.value } : x)) })} />
+                    </LabeledField>
+                    <AdminImagePicker
+                      label={`${d.name} group photo`}
+                      value={d.teamPhoto}
+                      extraImages={cms.extraImages}
+                      onChange={(teamPhoto) => updateTeam({ domains: cms.team.domains.map((x, i) => (i === idx ? { ...x, teamPhoto } : x)) })}
+                    />
+                    <div className="grid gap-3 sm:grid-cols-2">
+                      <LabeledField label="Photo caption">
+                        <input className={inputCls} value={d.teamPhotoCaption} onChange={(e) => updateTeam({ domains: cms.team.domains.map((x, i) => (i === idx ? { ...x, teamPhotoCaption: e.target.value } : x)) })} />
+                      </LabeledField>
+                      <LabeledField label="Photo alt text">
+                        <input className={inputCls} value={d.teamPhotoAlt} onChange={(e) => updateTeam({ domains: cms.team.domains.map((x, i) => (i === idx ? { ...x, teamPhotoAlt: e.target.value } : x)) })} />
+                      </LabeledField>
+                    </div>
+                    <div className="grid gap-4 sm:grid-cols-2">
+                      <div className="space-y-2 rounded-[14px] border border-rule bg-cream p-3">
+                        <p className="font-mono-label text-[11.5px] uppercase text-ink-2">Domain Head</p>
+                        <input className={inputCls} value={d.head.name} placeholder="Name" onChange={(e) => updateTeam({ domains: cms.team.domains.map((x, i) => (i === idx ? { ...x, head: { ...x.head, name: e.target.value } } : x)) })} />
+                        <input className={inputCls} value={d.head.role} placeholder="Role" onChange={(e) => updateTeam({ domains: cms.team.domains.map((x, i) => (i === idx ? { ...x, head: { ...x.head, role: e.target.value } } : x)) })} />
+                        <AdminImagePicker
+                          label="Head portrait"
+                          value={d.head.image}
+                          extraImages={cms.extraImages}
+                          onChange={(image) => updateTeam({ domains: cms.team.domains.map((x, i) => (i === idx ? { ...x, head: { ...x.head, image } } : x)) })}
+                        />
+                      </div>
+                      {d.deputyHead && (
+                        <div className="space-y-2 rounded-[14px] border border-rule bg-cream p-3">
+                          <p className="font-mono-label text-[11.5px] uppercase text-ink-2">Deputy Head</p>
+                          <input className={inputCls} value={d.deputyHead.name} placeholder="Name" onChange={(e) => updateTeam({ domains: cms.team.domains.map((x, i) => (i === idx && x.deputyHead ? { ...x, deputyHead: { ...x.deputyHead, name: e.target.value } } : x)) })} />
+                          <input className={inputCls} value={d.deputyHead.role} placeholder="Role" onChange={(e) => updateTeam({ domains: cms.team.domains.map((x, i) => (i === idx && x.deputyHead ? { ...x, deputyHead: { ...x.deputyHead, role: e.target.value } } : x)) })} />
+                          <AdminImagePicker
+                            label="Deputy portrait"
+                            value={d.deputyHead.image}
+                            extraImages={cms.extraImages}
+                            onChange={(image) => updateTeam({ domains: cms.team.domains.map((x, i) => (i === idx && x.deputyHead ? { ...x, deputyHead: { ...x.deputyHead, image } } : x)) })}
+                          />
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                )}
+              </div>
+            ))}
           </div>
         </PanelCard>
       )}
@@ -1294,7 +1483,7 @@ export function TeamCmsPanel({
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <button type="button" onClick={() => setOpenKey(openKey === m.slug ? null : m.slug)} className="flex items-center gap-3 text-left">
                     <span className="h-11 w-11 shrink-0 overflow-hidden rounded-[8px] bg-cream">
-                      <img src={m.image} alt={m.name} className="h-full w-full object-cover object-[50%_20%]" />
+                      <img src={m.image} alt={m.name} className="h-full w-full object-cover object-[50%_20%]" decoding="async" />
                     </span>
                     <span>
                       <span className="block font-display text-[20px] text-espresso">{m.number} · {m.name}</span>
@@ -1402,7 +1591,7 @@ export function TeamCmsPanel({
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <button type="button" onClick={() => setOpenKey(openKey === m.slug ? null : m.slug)} className="flex items-center gap-3 text-left">
                     <span className="h-11 w-11 shrink-0 overflow-hidden rounded-[8px] bg-cream">
-                      <img src={m.image} alt={m.name} className="h-full w-full object-cover object-[50%_20%]" />
+                      <img src={m.image} alt={m.name} className="h-full w-full object-cover object-[50%_20%]" decoding="async" />
                     </span>
                     <span>
                       <span className="block font-display text-[20px] text-espresso">{m.number} · {m.name}</span>
@@ -1430,6 +1619,20 @@ export function TeamCmsPanel({
                   </LabeledField>
                   <LabeledField label="Background word">
                     <input className={inputCls} value={m.bgCode} onChange={(e) => updateTeam({ members: cms.team.members.map((x, i) => (i === idx ? { ...x, bgCode: e.target.value } : x)) })} />
+                  </LabeledField>
+                  <LabeledField label="Desk label">
+                    <input className={inputCls} value={m.deskLabel} onChange={(e) => updateTeam({ members: cms.team.members.map((x, i) => (i === idx ? { ...x, deskLabel: e.target.value } : x)) })} />
+                  </LabeledField>
+                  <LabeledField label="Instagram URL">
+                    <input className={inputCls} value={m.instagramUrl} onChange={(e) => updateTeam({ members: cms.team.members.map((x, i) => (i === idx ? { ...x, instagramUrl: e.target.value } : x)) })} />
+                  </LabeledField>
+                  <LabeledField label="Photo tone">
+                    <select className={inputCls} value={m.photoTone} onChange={(e) => updateTeam({ members: cms.team.members.map((x, i) => (i === idx ? { ...x, photoTone: e.target.value as CoreMemberProfile['photoTone'] } : x)) })}>
+                      <option value="charcoal">Charcoal</option>
+                      <option value="slate">Slate</option>
+                      <option value="cream">Cream</option>
+                      <option value="orange">Orange</option>
+                    </select>
                   </LabeledField>
                 </div>
                 <LabeledField label="Summary">
@@ -1530,6 +1733,81 @@ export function TeamCmsPanel({
 
       {section === 'wc' && (
         <div className="space-y-6">
+          <PanelCard
+            title={`Editorial Board (${cms.team.editors.length})`}
+            subtitle="Portrait cards shown inside the Working Committee section on /team."
+            action={
+              <button
+                type="button"
+                onClick={() => {
+                  const next: WorkingEditorProfile = {
+                    name: 'New Editor',
+                    role: 'Editorial',
+                    source: 'Admin entry',
+                    epiphanyPage: 46,
+                    image: '/images/hero-editorial.webp',
+                    alt: 'Editorial member portrait',
+                  };
+                  updateTeam({ editors: [...cms.team.editors, next] });
+                }}
+                className="inline-flex min-h-[38px] items-center gap-1 rounded-full bg-espresso px-4 font-mono-label text-[12px] text-cream"
+              >
+                <Plus className="h-3.5 w-3.5" aria-hidden="true" />
+                <span>Add editor</span>
+              </button>
+            }
+          >
+            <div className="space-y-3">
+              {cms.team.editors.map((ed, idx) => (
+                <div key={`${ed.name}-${idx}`} className="space-y-2 rounded-[16px] bg-oat p-3.5">
+                  <div className="grid gap-2 sm:grid-cols-3">
+                    <input className={inputCls} value={ed.name} placeholder="Name" onChange={(e) => updateTeam({ editors: cms.team.editors.map((x, i) => (i === idx ? { ...x, name: e.target.value } : x)) })} />
+                    <input className={inputCls} value={ed.role} placeholder="Role" onChange={(e) => updateTeam({ editors: cms.team.editors.map((x, i) => (i === idx ? { ...x, role: e.target.value } : x)) })} />
+                    <div className="flex items-center gap-2">
+                      <input className={inputCls} value={ed.source} placeholder="Source" onChange={(e) => updateTeam({ editors: cms.team.editors.map((x, i) => (i === idx ? { ...x, source: e.target.value } : x)) })} />
+                      <button type="button" aria-label={`Remove editor ${ed.name}`} onClick={() => updateTeam({ editors: cms.team.editors.filter((_, i) => i !== idx) })} className="rounded-full bg-cream p-2 text-stamp-ink">
+                        <Trash2 className="h-4 w-4" aria-hidden="true" />
+                      </button>
+                    </div>
+                  </div>
+                  <AdminImagePicker
+                    label={`${ed.name} portrait`}
+                    value={ed.image}
+                    extraImages={cms.extraImages}
+                    onChange={(image) => updateTeam({ editors: cms.team.editors.map((x, i) => (i === idx ? { ...x, image } : x)) })}
+                  />
+                </div>
+              ))}
+            </div>
+          </PanelCard>
+
+          <PanelCard
+            title={`Working Committee Tracks (${cms.team.tracks.length})`}
+          >
+            <div className="space-y-2">
+              {cms.team.tracks.map((tr, idx) => (
+                <div key={`${tr.code}-${idx}`} className="grid gap-2 rounded-[14px] bg-oat p-3 sm:grid-cols-12">
+                  <input className={cn(inputCls, 'sm:col-span-2')} value={tr.code} onChange={(e) => updateTeam({ tracks: cms.team.tracks.map((x, i) => (i === idx ? { ...x, code: e.target.value } : x)) })} />
+                  <input className={cn(inputCls, 'sm:col-span-4')} value={tr.title} onChange={(e) => updateTeam({ tracks: cms.team.tracks.map((x, i) => (i === idx ? { ...x, title: e.target.value } : x)) })} />
+                  <input className={cn(inputCls, 'sm:col-span-6')} value={tr.detail} onChange={(e) => updateTeam({ tracks: cms.team.tracks.map((x, i) => (i === idx ? { ...x, detail: e.target.value } : x)) })} />
+                </div>
+              ))}
+            </div>
+          </PanelCard>
+
+          <PanelCard
+            title={`Chapter Promises (${cms.team.promises.length})`}
+          >
+            <div className="space-y-2">
+              {cms.team.promises.map((pr, idx) => (
+                <div key={idx} className="grid gap-2 rounded-[14px] bg-oat p-3 sm:grid-cols-12">
+                  <input className={cn(inputCls, 'sm:col-span-4')} value={pr.headline} onChange={(e) => updateTeam({ promises: cms.team.promises.map((x, i) => (i === idx ? { ...x, headline: e.target.value } : x)) })} />
+                  <input className={cn(inputCls, 'sm:col-span-8')} value={pr.detail} onChange={(e) => updateTeam({ promises: cms.team.promises.map((x, i) => (i === idx ? { ...x, detail: e.target.value } : x)) })} />
+                </div>
+              ))}
+            </div>
+          </PanelCard>
+
           <PanelCard
             title={`Working Committee Contributors (${cms.team.contributors.length})`}
             action={
@@ -1689,6 +1967,9 @@ export function PagesCmsPanel({
         action={<LivePageLink to="/" label="Open /" />}
       >
         <div className="grid gap-4 sm:grid-cols-2">
+          <LabeledField label="Home eyebrow">
+            <input className={inputCls} value={cms.pages.home.eyebrow} onChange={(e) => onChange({ ...cms, pages: { ...cms.pages, home: { ...cms.pages.home, eyebrow: e.target.value } } })} />
+          </LabeledField>
           <LabeledField label="Home headline">
             <input className={inputCls} value={cms.pages.home.headline} onChange={(e) => onChange({ ...cms, pages: { ...cms.pages, home: { ...cms.pages.home, headline: e.target.value } } })} />
           </LabeledField>
@@ -1701,6 +1982,63 @@ export function PagesCmsPanel({
           <LabeledField label="Secondary CTA button">
             <input className={inputCls} value={cms.pages.home.secondaryCta} onChange={(e) => onChange({ ...cms, pages: { ...cms.pages, home: { ...cms.pages.home, secondaryCta: e.target.value } } })} />
           </LabeledField>
+        </div>
+      </PanelCard>
+
+      <PanelCard
+        title="All Page Hero & Feature Images"
+        subtitle="Swap every hero, banner, programme card, gallery photo, and launch reel across Home, About, Team, Join, Member Portal, WorkHub, and Epiphany."
+      >
+        <div className="grid gap-3 lg:grid-cols-2">
+          <AdminImagePicker label="About hero banner (/about)" value={cms.pageImages.aboutHero} extraImages={cms.extraImages} onChange={(aboutHero) => onChange({ ...cms, pageImages: { ...cms.pageImages, aboutHero } })} />
+          <AdminImagePicker label="Join page visual (/join)" value={cms.pageImages.joinVisual} extraImages={cms.extraImages} onChange={(joinVisual) => onChange({ ...cms, pageImages: { ...cms.pageImages, joinVisual } })} />
+          <AdminImagePicker label="Member portal banner (/member)" value={cms.pageImages.memberBanner} extraImages={cms.extraImages} onChange={(memberBanner) => onChange({ ...cms, pageImages: { ...cms.pageImages, memberBanner } })} />
+          <AdminImagePicker label="WorkHub finale photo (/programmes)" value={cms.pageImages.workHubFinale} extraImages={cms.extraImages} onChange={(workHubFinale) => onChange({ ...cms, pageImages: { ...cms.pageImages, workHubFinale } })} />
+          <AdminImagePicker label="Working Committee cohort (/team)" value={cms.pageImages.teamWorkingCommitteeCohort} extraImages={cms.extraImages} onChange={(teamWorkingCommitteeCohort) => onChange({ ...cms, pageImages: { ...cms.pageImages, teamWorkingCommitteeCohort } })} />
+          <AdminImagePicker label="Core Managers group photo" value={cms.pageImages.teamCoreManagersBanner} extraImages={cms.extraImages} onChange={(teamCoreManagersBanner) => onChange({ ...cms, pageImages: { ...cms.pageImages, teamCoreManagersBanner } })} />
+          <AdminImagePicker label="Home focus: Weekend schools" value={cms.pageImages.homeFocusSchool} extraImages={cms.extraImages} onChange={(homeFocusSchool) => onChange({ ...cms, pageImages: { ...cms.pageImages, homeFocusSchool } })} />
+          <AdminImagePicker label="Home focus: Writing & print" value={cms.pageImages.homeFocusPrint} extraImages={cms.extraImages} onChange={(homeFocusPrint) => onChange({ ...cms, pageImages: { ...cms.pageImages, homeFocusPrint } })} />
+          <AdminImagePicker label="Home focus: Art & livelihoods" value={cms.pageImages.homeFocusArt} extraImages={cms.extraImages} onChange={(homeFocusArt) => onChange({ ...cms, pageImages: { ...cms.pageImages, homeFocusArt } })} />
+          <AdminImagePicker label="Home focus: City & campus" value={cms.pageImages.homeFocusCity} extraImages={cms.extraImages} onChange={(homeFocusCity) => onChange({ ...cms, pageImages: { ...cms.pageImages, homeFocusCity } })} />
+          <AdminImagePicker label="Epiphany launch poster (/epiphany)" value={cms.pageImages.epiphanyLaunchPoster} extraImages={cms.extraImages} onChange={(epiphanyLaunchPoster) => onChange({ ...cms, pageImages: { ...cms.pageImages, epiphanyLaunchPoster } })} />
+          <AdminVideoPicker label="Epiphany launch video (/epiphany)" value={cms.pageImages.epiphanyLaunchVideo} videoLibrary={cms.mediaVideos} onChange={(epiphanyLaunchVideo) => onChange({ ...cms, pageImages: { ...cms.pageImages, epiphanyLaunchVideo } })} />
+        </div>
+        <div className="mt-5 space-y-3 border-t border-rule pt-4">
+          <p className="font-mono-label text-[12px] uppercase text-ink-2">Team page 4-photo strip (/team)</p>
+          <div className="grid gap-3 lg:grid-cols-2">
+            {cms.pageImages.teamGallery.map((shot, idx) => (
+              <div key={`tg-${idx}`} className="space-y-2 rounded-[14px] border border-rule bg-oat/60 p-3">
+                <input
+                  className={inputCls}
+                  value={shot.label}
+                  placeholder="Label"
+                  onChange={(e) =>
+                    onChange({
+                      ...cms,
+                      pageImages: {
+                        ...cms.pageImages,
+                        teamGallery: cms.pageImages.teamGallery.map((x, i) => (i === idx ? { ...x, label: e.target.value } : x)),
+                      },
+                    })
+                  }
+                />
+                <AdminImagePicker
+                  label={`Strip photo #${idx + 1}`}
+                  value={shot.src}
+                  extraImages={cms.extraImages}
+                  onChange={(src) =>
+                    onChange({
+                      ...cms,
+                      pageImages: {
+                        ...cms.pageImages,
+                        teamGallery: cms.pageImages.teamGallery.map((x, i) => (i === idx ? { ...x, src } : x)),
+                      },
+                    })
+                  }
+                />
+              </div>
+            ))}
+          </div>
         </div>
       </PanelCard>
 

@@ -4,12 +4,14 @@ import {
   CORE_MANAGERS,
   CORE_MEMBERS,
   FACULTY_PROFILES,
+  TEAM_DOMAINS,
   VOLUNTEER_FAQS,
   WORKING_COMMITTEE_CONTRIBUTORS,
   WORKING_COMMITTEE_EDITORS,
   WORKING_COMMITTEE_TRACKS,
   type CoreManagerProfile,
   type CoreMemberProfile,
+  type DomainProfile,
   type FacultyProfile,
   type WorkingContributor,
   type WorkingEditorProfile,
@@ -22,6 +24,25 @@ export interface WorkAchievement {
   value: string;
   label: string;
   detail: string;
+}
+
+export interface SitePageImages {
+  aboutHero: string;
+  joinVisual: string;
+  memberBanner: string;
+  workHubFinale: string;
+  teamWorkingCommitteeCohort: string;
+  teamCoreManagersBanner: string;
+  teamGallery: Array<{ src: string; label: string; alt: string }>;
+  homeFocusSchool: string;
+  homeFocusPrint: string;
+  homeFocusArt: string;
+  homeFocusCity: string;
+  epiphanyLaunchPoster: string;
+  epiphanyLaunchVideo: string;
+  programmeCards: Record<string, [string, string]>;
+  brandLogo: string;
+  tcetLogo: string;
 }
 
 export interface SiteContent {
@@ -39,6 +60,7 @@ export interface SiteContent {
     huddleAlt: string;
     managers: CoreManagerProfile[];
     members: CoreMemberProfile[];
+    domains: DomainProfile[];
     faculty: FacultyProfile[];
     editors: WorkingEditorProfile[];
     tracks: Array<{ code: string; title: string; detail: string }>;
@@ -46,6 +68,7 @@ export interface SiteContent {
     promises: Array<{ headline: string; detail: string }>;
     faqs: Array<{ q: string; a: string }>;
   };
+  pageImages: SitePageImages;
   pages: {
     home: {
       eyebrow: string;
@@ -122,16 +145,52 @@ export const DEFAULT_SITE_CONTENT: SiteContent = {
     heroLead: 'Sixteen named students, five faculty guides, and a working committee showing up',
     heroHighlight: 'every Saturday.',
     heroTrailing: 'Every drive logged. Every issue printed.',
-    huddleImage: '/images/p34_x2850.webp',
-    huddleAlt: 'TCET-EWT volunteers and faculty officers standing together at the July 2026 orientation session',
+    huddleImage: '/images/team/group-chapter-faculty.webp',
+    huddleAlt: 'TCET-EWT 2026-27 full chapter with faculty programme officers Dr. Nidhi Tiwari and Mr. Mahesh Biradar on the TCET staircase',
     managers: CORE_MANAGERS.map((m) => ({ ...m, tags: [...m.tags] })),
     members: CORE_MEMBERS.map((m) => ({ ...m })),
+    domains: TEAM_DOMAINS.map((d) => ({
+      ...d,
+      tags: [...d.tags],
+      events: d.events.map((e) => ({ ...e })),
+      head: { ...d.head },
+      deputyHead: d.deputyHead ? { ...d.deputyHead } : null,
+      additionalMembers: d.additionalMembers ? d.additionalMembers.map((m) => ({ ...m })) : undefined,
+      deskLink: d.deskLink ? { ...d.deskLink } : undefined,
+    })),
     faculty: FACULTY_PROFILES.map((f) => ({ ...f })),
     editors: WORKING_COMMITTEE_EDITORS.map((e) => ({ ...e })),
     tracks: WORKING_COMMITTEE_TRACKS.map((t) => ({ ...t })),
     contributors: WORKING_COMMITTEE_CONTRIBUTORS.map((c) => ({ ...c })),
     promises: CHAPTER_PROMISES.map((p) => ({ ...p })),
     faqs: VOLUNTEER_FAQS.map((f) => ({ ...f })),
+  },
+  pageImages: {
+    aboutHero: '/images/team/group-chapter-faculty.webp',
+    joinVisual: '/images/p35_x2859.webp',
+    memberBanner: '/images/drive/school-aug1-group.webp',
+    workHubFinale: '/images/team/group-chapter-faculty.webp',
+    teamWorkingCommitteeCohort: '/images/team/group-working-committee.webp',
+    teamCoreManagersBanner: '/images/team/group-core-managers.webp',
+    teamGallery: [
+      { src: '/images/team/group-core-managers.webp', label: 'Core managers', alt: 'The six TCET-EWT 2026-27 core managers photographed together on the TCET staircase' },
+      { src: '/images/drive/swachhata-group-wide.webp', label: 'Save Art morning', alt: 'Volunteers and students holding Ganesha drawings during Save Art Foundation visit' },
+      { src: '/images/drive/diwali-group-wide.webp', label: 'Diwali classroom', alt: 'TCET-EWT volunteers with school students during the October Diwali celebration' },
+      { src: '/images/p41_x2896.webp', label: 'Bhajan Sandhya', alt: 'Eight TCET-EWT student singers at Gateway of India for Bhajan Sandhya' },
+    ],
+    homeFocusSchool: '/images/p35_x2859.webp',
+    homeFocusPrint: '/images/p36_x2868.webp',
+    homeFocusArt: '/images/p37_x2873.webp',
+    homeFocusCity: '/images/p41_x2896.webp',
+    epiphanyLaunchPoster: '/images/drive/poster-epiphany-launch.webp',
+    epiphanyLaunchVideo: '/videos/epiphany-launch.mp4',
+    programmeCards: {
+      'vidya-vikas': ['/images/drive/school-aug1-group.webp', '/images/p35_x2859.webp'],
+      'ashram-visit': ['/images/drive/slp-day2-samvardhan.webp', '/images/p34_x2850.webp'],
+      'awareness-outreach': ['/images/drive/worli-tiranga-1.webp', '/images/p41_x2896.webp'],
+    },
+    brandLogo: '/images/brand/ewt-logo.png',
+    tcetLogo: '/images/brand/tcet-logo.png',
   },
   pages: {
     home: {

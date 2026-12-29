@@ -161,7 +161,7 @@ export function ChapterCardModal({
 
         {igBrowser && dataUrl && (
           <div className="mt-4 rounded-[20px] bg-oat p-3 text-center">
-            <img src={dataUrl} alt="Saved chapter card preview" className="mx-auto max-h-56 rounded-xl" />
+            <img src={dataUrl} alt="Saved chapter card preview" className="mx-auto max-h-56 rounded-xl" decoding="async" />
             <p className="mt-2 text-[13px] text-ink-2">Press and hold the image to save it.</p>
           </div>
         )}

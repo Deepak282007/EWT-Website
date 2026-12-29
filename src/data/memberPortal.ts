@@ -135,7 +135,10 @@ export function findMemberByIdentity(
   );
 }
 
-/** Authenticates a member by username/email/rollNo + password against SHA-256 salted hashes (or Supabase RPC in production). */
+export const isStrictSupabaseAuth =
+  isSupabaseConfigured && import.meta.env.VITE_DISABLE_LOCAL_SEED === 'true';
+
+/** Authenticates a member strictly via Supabase RPC first when configured; falls back to local seed only if strict mode is off. */
 export async function authenticateMember(
   identifier: string,
   password: string,
@@ -147,16 +150,7 @@ export async function authenticateMember(
     return { ok: false, error: 'Enter both your username and password.' };
   }
 
-  // 1. Check local roster first when admin has made local edits or offline
-  const localMatch = findMemberByIdentity(roster, cleanId);
-  if (localMatch && localMatch.passwordHash && localMatch.passwordSalt) {
-    const computed = await hashMemberPassword(cleanPw, localMatch.passwordSalt);
-    if (computed === localMatch.passwordHash) {
-      return { ok: true, member: localMatch };
-    }
-  }
-
-  // 2. Try Supabase secure RPC in production if configured
+  // 1. Always prefer live Supabase secure RPC when configured (source of truth for hours + rotated passwords)
   if (isSupabaseConfigured) {
     const sb = getSupabaseClient();
     if (sb) {
@@ -168,9 +162,28 @@ export async function authenticateMember(
         if (!error && data && typeof data === 'object') {
           return { ok: true, member: data as MemberProfile };
         }
+        if (isStrictSupabaseAuth) {
+          return {
+            ok: false,
+            error: error
+              ? 'Could not reach member login service. Please try again.'
+              : 'Invalid username, email, or password.',
+          };
+        }
       } catch {
-        // fall through to generic error
+        if (isStrictSupabaseAuth) {
+          return { ok: false, error: 'Member login service is temporarily unavailable.' };
+        }
       }
+    }
+  }
+
+  // 2. Local roster fallback (disabled automatically when VITE_DISABLE_LOCAL_SEED=true)
+  const localMatch = findMemberByIdentity(roster, cleanId);
+  if (localMatch && localMatch.passwordHash && localMatch.passwordSalt) {
+    const computed = await hashMemberPassword(cleanPw, localMatch.passwordSalt);
+    if (computed === localMatch.passwordHash) {
+      return { ok: true, member: localMatch };
     }
   }
 
@@ -180,7 +193,7 @@ export async function authenticateMember(
   return { ok: false, error: 'Incorrect password. Passwords are case-sensitive (format: Ewt-AB12-CD34).' };
 }
 
-/** Verifies the member's current password, generates a fresh salt + SHA-256 hash, and persists the new password. */
+/** Verifies the member's current password and rotates it via Supabase RPC (or local SHA-256 hash when strict mode is off). */
 export async function changeMemberPassword(
   identifier: string,
   currentPassword: string,
@@ -201,13 +214,46 @@ export async function changeMemberPassword(
     return { ok: false, error: 'Choose a new password different from your current one.' };
   }
 
+  // 1. Call Supabase RPC directly when configured so Supabase-only members can rotate passwords
+  let remoteChanged = false;
+  if (isSupabaseConfigured) {
+    const sb = getSupabaseClient();
+    if (sb) {
+      try {
+        const { data, error } = await sb.rpc('ewt_member_change_password', {
+          p_identifier: cleanId,
+          p_current_password: cleanCurrent,
+          p_new_password: cleanNext,
+        });
+        if (!error && data === true) {
+          remoteChanged = true;
+        } else if (isStrictSupabaseAuth) {
+          return {
+            ok: false,
+            error: 'Current password is incorrect or account was not found.',
+          };
+        }
+      } catch {
+        if (isStrictSupabaseAuth) {
+          return { ok: false, error: 'Password service is temporarily unavailable.' };
+        }
+      }
+    }
+  }
+
+  if (remoteChanged && isStrictSupabaseAuth) {
+    return { ok: true, updatedRoster: roster };
+  }
+
   const localMatch = findMemberByIdentity(roster, cleanId);
   if (!localMatch || !localMatch.passwordHash || !localMatch.passwordSalt) {
+    if (remoteChanged) return { ok: true, updatedRoster: roster };
     return { ok: false, error: 'Member record not found on this device. Ask an EWT Admin to reset your password.' };
   }
 
   const computedCurrent = await hashMemberPassword(cleanCurrent, localMatch.passwordSalt);
   if (computedCurrent !== localMatch.passwordHash) {
+    if (remoteChanged) return { ok: true, updatedRoster: roster };
     return { ok: false, error: 'Your current password is incorrect.' };
   }
 
@@ -222,22 +268,6 @@ export async function changeMemberPassword(
   );
 
   saveMemberRoster(updatedRoster);
-
-  if (isSupabaseConfigured) {
-    const sb = getSupabaseClient();
-    if (sb) {
-      try {
-        await sb.rpc('ewt_member_change_password', {
-          p_identifier: cleanId,
-          p_current_password: cleanCurrent,
-          p_new_password: cleanNext,
-        });
-      } catch {
-        // local hash already rotated
-      }
-    }
-  }
-
   return { ok: true, updatedRoster };
 }
 

@@ -206,17 +206,20 @@ export default function Timeline({
         gsap.set(`.ewt-desc-${item.id}`, { opacity: 1 });
       });
 
-      const titleSplits: Partial<Record<string, SplitTextInstance>> = {};
+      const titleSplits: Partial<Record<string, SplitTextInstance[]>> = {};
       const descSplits: Partial<Record<string, SplitTextInstance>> = {};
 
       items.forEach((item) => {
-        const titleEl = section.querySelector(`.ewt-title-${item.id}`);
+        const titleEls = Array.from(section.querySelectorAll(`.ewt-title-${item.id}`));
         const descEl = section.querySelector(`.ewt-desc-${item.id}`);
-        if (titleEl) {
-          titleSplits[item.id] = new SplitText(titleEl, {
-            type: 'words, lines',
-            mask: 'lines',
-          });
+        if (titleEls.length > 0) {
+          titleSplits[item.id] = titleEls.map(
+            (el) =>
+              new SplitText(el, {
+                type: 'words, lines',
+                mask: 'lines',
+              }),
+          );
         }
         if (descEl) {
           descSplits[item.id] = new SplitText(descEl, {
@@ -233,7 +236,7 @@ export default function Timeline({
       items.forEach((item, index) => {
         const startPos = Math.round(4 + index * step);
         const endPos = Math.min(92, Math.round(startPos + win));
-        const titleLines = titleSplits[item.id]?.lines || [];
+        const titleLines = (titleSplits[item.id] || []).flatMap((s) => s.lines || []);
         const descLines = descSplits[item.id]?.lines || [];
 
         const itemTl = gsap.timeline({
@@ -299,7 +302,7 @@ export default function Timeline({
       window.addEventListener('resize', handleResize, { passive: true });
       return () => {
         if (resizeRaf) cancelAnimationFrame(resizeRaf);
-        Object.values(titleSplits).forEach((s) => s?.revert?.());
+        Object.values(titleSplits).forEach((arr) => arr?.forEach((s) => s?.revert?.()));
         Object.values(descSplits).forEach((s) => s?.revert?.());
         window.removeEventListener('resize', handleResize);
       };

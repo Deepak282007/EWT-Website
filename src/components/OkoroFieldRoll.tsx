@@ -621,7 +621,7 @@ export function OkoroFieldRoll({ onJumpToPage }: OkoroFieldRollProps) {
                 <a
                   key={href}
                   href={href}
-                  className="font-mono-label text-[13px] tracking-[0.06em] text-[#111111]/80 transition-colors hover:text-[#111111]"
+                  className="inline-flex min-h-[36px] items-center font-mono-label text-[13px] tracking-[0.06em] text-[#111111]/80 transition-colors hover:text-[#111111]"
                 >
                   <RollText label={label} />
                 </a>

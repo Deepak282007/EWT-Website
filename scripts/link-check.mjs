@@ -15,6 +15,7 @@ const STATIC_ROUTES = new Set([
   '/programmes',
   '/stories',
   '/calendar',
+  '/upcoming',
   '/epiphany',
   '/wada',
   '/passport',
@@ -99,10 +100,14 @@ function isValidRoute(pathname) {
     pathname.startsWith('/images/') ||
     pathname.startsWith('/data/') ||
     pathname.startsWith('/manifest.json') ||
+    pathname === '/site.webmanifest' ||
     pathname.startsWith('/favicon') ||
     pathname.startsWith('/assets/') ||
     pathname.endsWith('.pdf')
   ) {
+    if (pathname === '/site.webmanifest') {
+      return fs.existsSync(path.join(PUBLIC_DIR, 'site.webmanifest'));
+    }
     return true;
   }
   return false;

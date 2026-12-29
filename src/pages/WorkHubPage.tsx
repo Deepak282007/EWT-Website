@@ -379,6 +379,7 @@ export default function WorkHubPage({ initialSection }: WorkHubPageProps) {
   const rsvpIds = new Set(rsvps.map((r) => r.eventId));
   const activeProg = snapshot.programmes[activeProgIdx] ?? snapshot.programmes[0];
   const progPair =
+    cms.pageImages.programmeCards[activeProg?.slug ?? ''] ??
     PROGRAMME_IMAGES[activeProg?.slug ?? ''] ?? [
       '/images/drive/school-aug1-group.webp',
       '/images/p35_x2859.webp',
@@ -902,12 +903,13 @@ export default function WorkHubPage({ initialSection }: WorkHubPageProps) {
                                 downloadIcsFile({
                                   title: `${row.title} (Tentative)`,
                                   isoDate: row.isoDate ?? null,
+                                  endIsoDate: row.endIsoDate ?? null,
                                   location: 'TCET / Partner School (TBA)',
                                   description: `${row.dayTime ?? ''} · Faculty: ${row.faculty ?? 'Dr. Nidhi Tiwari, Mr. Mahesh Biradar'}. Source: ${row.source}`,
                                 })
                               }
                               aria-label={`Download .ics file for ${row.title}`}
-                              className="font-mono-label text-[11.5px] text-[#F5EFE2]/75 underline underline-offset-4 hover:text-[#F5EFE2]"
+                              className="inline-flex min-h-[38px] min-w-[40px] items-center justify-center rounded-full px-2 font-mono-label text-[12px] text-[#F5EFE2]/80 underline underline-offset-4 transition-colors hover:bg-[#F5EFE2]/10 hover:text-[#F5EFE2]"
                             >
                               .ics
                             </button>
@@ -978,11 +980,11 @@ export default function WorkHubPage({ initialSection }: WorkHubPageProps) {
                             </span>
                           </div>
 
-                          <div className="col-span-7 flex items-center justify-end gap-4 sm:col-span-3">
+                          <div className="col-span-7 flex items-center justify-end gap-2 sm:col-span-3">
                             <button
                               type="button"
                               onClick={() => openRsvp(event)}
-                              className="font-mono-label text-[13px] font-medium underline underline-offset-4 hover:opacity-75"
+                              className="inline-flex min-h-[38px] items-center rounded-full px-2.5 font-mono-label text-[13px] font-medium underline underline-offset-4 hover:opacity-75"
                             >
                               {hasRsvp ? 'Saved' : 'Save'}
                             </button>
@@ -997,7 +999,7 @@ export default function WorkHubPage({ initialSection }: WorkHubPageProps) {
                                 })
                               }
                               aria-label={`Download .ics file for ${event.title}`}
-                              className="font-mono-label text-[12px] opacity-80 underline underline-offset-4 hover:opacity-100"
+                              className="inline-flex min-h-[38px] min-w-[40px] items-center justify-center rounded-full px-2 font-mono-label text-[12px] opacity-85 underline underline-offset-4 hover:opacity-100"
                             >
                               .ics
                             </button>
@@ -1125,11 +1127,11 @@ export default function WorkHubPage({ initialSection }: WorkHubPageProps) {
                 <figure className="overflow-hidden rounded-[22px] border border-[#F5EFE2]/18 bg-[#181512] p-2.5 rotate-[1.5deg] transition-transform duration-300 hover:rotate-0">
                   <div className="aspect-[4/3] overflow-hidden rounded-[15px]">
                     <img
-                      src="/images/p41_x2896.webp"
-                      alt="Eight TCET-EWT student singers gathered at the Gateway of India for Bhajan Sandhya"
+                      src={cms.pageImages.workHubFinale}
+                      alt="TCET-EWT 2026-27 full chapter and faculty guides photographed together"
                       loading="lazy"
                       decoding="async"
-                      className="h-full w-full object-cover object-[50%_20%]"
+                      className="h-full w-full object-cover object-[50%_24%]"
                     />
                   </div>
                 </figure>

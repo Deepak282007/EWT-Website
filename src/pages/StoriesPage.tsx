@@ -163,7 +163,7 @@ export default function StoriesPage() {
                   alt="Thirteen TCET-EWT volunteers standing behind illuminated white EWT stage letters"
                   width={1200}
                   height={750}
-                  className="h-full w-full object-cover object-center"
+                  className="h-full w-full object-cover object-center" decoding="async"
                 />
               </div>
               <div className="mt-3 flex items-center justify-between px-2 pb-1 text-[13px]">
@@ -191,7 +191,7 @@ export default function StoriesPage() {
                       alt={leadChapter.heroAlt}
                       width={1092}
                       height={615}
-                      className="h-full w-full object-cover object-[50%_18%] transition-transform duration-300 group-hover:scale-[1.02]"
+                      className="h-full w-full object-cover object-[50%_18%] transition-transform duration-300 group-hover:scale-[1.02]" decoding="async"
                     />
                   </div>
                 ) : (
@@ -256,7 +256,7 @@ export default function StoriesPage() {
                         src={thumb}
                         alt={chapter.heroAlt}
                         loading="lazy"
-                        className="h-full w-full object-cover object-[50%_18%] transition-transform duration-300 group-hover:scale-[1.02]"
+                        className="h-full w-full object-cover object-[50%_18%] transition-transform duration-300 group-hover:scale-[1.02]" decoding="async"
                       />
                     </div>
                   ) : (

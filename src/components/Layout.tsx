@@ -247,12 +247,11 @@ export function Layout({ children, hideBlankPage = false }: LayoutProps) {
       {/* Unified floating white pill navbar pinned and always visible across every page */}
       <header
         data-scrolled={navScrolled ? 'true' : 'false'}
-        style={{ paddingTop: 'max(0.75rem, env(safe-area-inset-top))' }}
-        className="smart-header pointer-events-none fixed inset-x-0 top-0 z-40 border-b-0 px-1.5 sm:px-5 sm:pt-4 lg:px-6"
+        className="smart-header pointer-events-none fixed inset-x-0 top-0 z-40 border-b-0 px-1 pt-[max(0.75rem,env(safe-area-inset-top))] min-[360px]:px-1.5 sm:px-5 sm:pt-[max(1rem,env(safe-area-inset-top))] lg:px-6"
       >
         <div
           className={cn(
-            'pointer-events-auto relative mx-auto flex h-[46px] max-w-[1140px] items-center justify-between gap-0.5 rounded-full bg-[#FFFFFF] pl-1.5 pr-1 text-[#141414] ring-1 ring-[#141414]/8 transition-shadow duration-300 sm:h-[58px] sm:gap-2 sm:pl-2.5 sm:pr-1.5 lg:h-[60px] lg:gap-3 lg:pl-3 lg:pr-2',
+            'pointer-events-auto relative mx-auto flex h-[44px] max-w-[1140px] items-center justify-between gap-0.5 rounded-full bg-[#FFFFFF] pl-1 pr-0.5 text-[#141414] ring-1 ring-[#141414]/8 transition-shadow duration-300 min-[360px]:h-[46px] min-[360px]:pl-1.5 min-[360px]:pr-1 sm:h-[58px] sm:gap-2 sm:pl-2.5 sm:pr-1.5 lg:h-[60px] lg:gap-3 lg:pl-3 lg:pr-2',
             navScrolled
               ? 'shadow-[0_18px_46px_rgba(0,0,0,0.28)]'
               : 'shadow-[0_12px_34px_rgba(0,0,0,0.18)]',
@@ -270,7 +269,7 @@ export function Layout({ children, hideBlankPage = false }: LayoutProps) {
               width={168}
               height={78}
               decoding="async"
-              className="h-[20px] w-auto shrink-0 object-contain min-[390px]:h-[22px] sm:h-[34px] lg:h-[42px]"
+              className="h-[17px] w-auto shrink-0 object-contain min-[360px]:h-[20px] min-[390px]:h-[22px] sm:h-[34px] lg:h-[42px]"
             />
           </Link>
 
@@ -330,7 +329,7 @@ export function Layout({ children, hideBlankPage = false }: LayoutProps) {
                   onFocus={() => ROUTE_PREFETCH[item.url]?.()}
                   aria-current={routeActiveUrl === item.url ? 'page' : undefined}
                   className={cn(
-                    'relative inline-flex h-[32px] shrink-0 touch-manipulation select-none items-center justify-center whitespace-nowrap rounded-full px-1.5 text-[11px] font-medium transition-[color,transform] duration-150 ease-out active:scale-[0.95] min-[390px]:px-2 min-[390px]:text-[11.5px] sm:h-[36px] sm:px-3 sm:text-[13px] md:h-[38px] md:px-3.5 md:text-[13.5px] lg:h-[40px] lg:px-4 lg:text-[14px] [-webkit-tap-highlight-color:transparent]',
+                    'relative inline-flex h-[30px] shrink-0 touch-manipulation select-none items-center justify-center whitespace-nowrap rounded-full px-1 text-[10.5px] font-medium transition-[color,transform] duration-150 ease-out active:scale-[0.95] min-[360px]:h-[32px] min-[360px]:px-1.5 min-[360px]:text-[11px] min-[390px]:px-2 min-[390px]:text-[11.5px] sm:h-[36px] sm:px-3 sm:text-[13px] md:h-[38px] md:px-3.5 md:text-[13.5px] lg:h-[40px] lg:px-4 lg:text-[14px] [-webkit-tap-highlight-color:transparent]',
                     active
                       ? 'text-[#141414]'
                       : 'text-[#141414]/65 hover:text-[#141414]',
@@ -357,7 +356,7 @@ export function Layout({ children, hideBlankPage = false }: LayoutProps) {
                   ROUTE_PREFETCH['/admin']?.();
                 }}
                 className={cn(
-                  'inline-flex h-[30px] items-center gap-0.5 rounded-full bg-[#141414] px-2 text-[10.5px] font-semibold text-[#FFFFFF] transition-colors hover:bg-[#232323] min-[390px]:h-[32px] min-[390px]:px-2.5 min-[390px]:text-[11.5px] sm:h-[40px] sm:gap-1.5 sm:px-3.5 sm:text-[13.5px] sm:font-medium lg:h-[44px] lg:px-4 lg:text-[14px]',
+                  'inline-flex h-[28px] items-center gap-0.5 rounded-full bg-[#141414] px-1.5 text-[10px] font-semibold text-[#FFFFFF] transition-colors hover:bg-[#232323] min-[360px]:h-[30px] min-[360px]:px-2 min-[360px]:text-[10.5px] min-[390px]:h-[32px] min-[390px]:px-2.5 min-[390px]:text-[11.5px] sm:h-[40px] sm:gap-1.5 sm:px-3.5 sm:text-[13.5px] sm:font-medium lg:h-[44px] lg:px-4 lg:text-[14px]',
                   pathname !== '/member' &&
                     pathname !== '/admin' &&
                     'sm:border sm:border-[#141414]/14 sm:bg-[#F5F4F0] sm:text-[#141414] sm:hover:bg-[#EAE8E1]',
@@ -425,7 +424,7 @@ export function Layout({ children, hideBlankPage = false }: LayoutProps) {
               to="/join"
               onMouseEnter={() => ROUTE_PREFETCH['/join']?.()}
               onFocus={() => ROUTE_PREFETCH['/join']?.()}
-              className="kf-cta-btn kf-cta-dark kf-cta-nav-compact !min-h-[30px] !gap-1 !py-0.5 !pl-2 !pr-0.5 !text-[10.5px] min-[390px]:!min-h-[32px] min-[390px]:!pl-2.5 min-[390px]:!text-[11.5px] sm:!min-h-[42px] sm:!gap-2.5 sm:!py-1 sm:!pl-4 sm:!pr-1 sm:!text-[13.5px] lg:!min-h-[46px] lg:!gap-3.5 lg:!py-[5px] lg:!pl-[22px] lg:!pr-[5px] lg:!text-[14px]"
+              className="kf-cta-btn kf-cta-dark kf-cta-nav-compact !min-h-[28px] !gap-0.5 !py-0.5 !pl-1.5 !pr-0.5 !text-[10px] min-[360px]:!min-h-[30px] min-[360px]:!gap-1 min-[360px]:!pl-2 min-[360px]:!text-[10.5px] min-[390px]:!min-h-[32px] min-[390px]:!pl-2.5 min-[390px]:!text-[11.5px] sm:!min-h-[42px] sm:!gap-2.5 sm:!py-1 sm:!pl-4 sm:!pr-1 sm:!text-[13.5px] lg:!min-h-[46px] lg:!gap-3.5 lg:!py-[5px] lg:!pl-[22px] lg:!pr-[5px] lg:!text-[14px]"
             >
               <span className="kf-cta-label">
                 <span>
@@ -437,7 +436,7 @@ export function Layout({ children, hideBlankPage = false }: LayoutProps) {
                   <span className="hidden lg:inline">Join us</span>
                 </span>
               </span>
-              <span className="kf-cta-circle !h-[24px] !w-[24px] min-[390px]:!h-[26px] min-[390px]:!w-[26px] sm:!h-[34px] sm:!w-[34px] lg:!h-[36px] lg:!w-[36px]" aria-hidden="true">
+              <span className="kf-cta-circle !h-[22px] !w-[22px] min-[360px]:!h-[24px] min-[360px]:!w-[24px] min-[390px]:!h-[26px] min-[390px]:!w-[26px] sm:!h-[34px] sm:!w-[34px] lg:!h-[36px] lg:!w-[36px]" aria-hidden="true">
                 <ArrowUpRight className="kf-cta-arrow kf-cta-arrow-out !h-[12px] !w-[12px] sm:!h-[15px] sm:!w-[15px]" strokeWidth={2.2} />
                 <ArrowUpRight className="kf-cta-arrow kf-cta-arrow-in !h-[12px] !w-[12px] sm:!h-[15px] sm:!w-[15px]" strokeWidth={2.2} />
               </span>

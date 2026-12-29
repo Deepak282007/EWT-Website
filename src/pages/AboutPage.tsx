@@ -5,6 +5,7 @@ import { ScrollTrigger } from 'gsap/ScrollTrigger';
 import { useSnapshot } from '@/hooks/useSnapshot';
 import { useSiteContent } from '@/lib/cms-store';
 import { usePageMeta } from '@/hooks/usePageMeta';
+import { useMobileAutoScroll } from '@/hooks/useMobileRibbon';
 import { SourceChip } from '@/components/SourceChip';
 import { cn } from '@/lib/utils';
 
@@ -51,11 +52,16 @@ const resetTilt3D = (e: MouseEvent<HTMLElement>) => {
 
 export default function AboutPage() {
   const rootRef = useRef<HTMLDivElement>(null);
+  const pillarsRailRef = useRef<HTMLOListElement>(null);
+  const povRailRef = useRef<HTMLDivElement>(null);
   const snapshot = useSnapshot();
   const cms = useSiteContent();
   const CORE_MANAGERS = cms.team.managers;
   const FACULTY_PROFILES = cms.team.faculty;
   const picturedFaculty = FACULTY_PROFILES.filter((f) => f.image !== null);
+
+  useMobileAutoScroll(pillarsRailRef, { maxWidth: 640, speedPxPerSec: 28, pauseAtEdgeMs: 1500, resumeIdleMs: 3500 });
+  useMobileAutoScroll(povRailRef, { maxWidth: 768, speedPxPerSec: 24, pauseAtEdgeMs: 1600, resumeIdleMs: 3600 });
 
   usePageMeta(
     'About',
@@ -167,8 +173,8 @@ export default function AboutPage() {
         });
       });
 
-      // Mobile & tablet scroll choreography: dealing pillar cards + faculty shutter unclips
-      mm.add('(max-width: 1023px)', () => {
+      // Tablet scroll choreography: dealing pillar cards (never conflicts with <640 horizontal rail)
+      mm.add('(min-width: 640px) and (max-width: 1023px)', () => {
         gsap.utils.toArray<HTMLElement>('.kf-pillar-card').forEach((card, i) => {
           const fromX = i % 2 === 0 ? -22 : 22;
           const fromRot = i % 2 === 0 ? -2.8 : 2.8;
@@ -185,6 +191,10 @@ export default function AboutPage() {
             },
           );
         });
+      });
+
+      // Mobile & tablet scroll choreography: faculty shutter unclips
+      mm.add('(max-width: 1023px)', () => {
 
         gsap.utils.toArray<HTMLElement>('.kf-about-coach').forEach((row) => {
           const photo = row.querySelector('.kf-about-photo');
@@ -287,13 +297,13 @@ export default function AboutPage() {
           <figure className="mt-7 grid gap-5 lg:mt-10 lg:grid-cols-12 lg:items-stretch">
             <div className="kf-about-banner aspect-[16/10] overflow-hidden rounded-[18px] bg-[#242422] sm:aspect-[16/9] lg:col-span-8 lg:aspect-auto lg:h-[clamp(280px,46svh,500px)]">
               <img
-                src="/images/hero-editorial.webp"
-                alt="Thirteen TCET-EWT student volunteers smiling behind illuminated white EWT letters"
-                width={1200}
-                height={750}
+                src={cms.pageImages.aboutHero}
+                alt="TCET-EWT 2026-27 chapter volunteers and faculty guides standing together on the TCET staircase"
+                width={1280}
+                height={854}
                 decoding="async"
                 fetchPriority="high"
-                className="kf-about-banner-img h-full w-full object-cover object-center will-change-transform"
+                className="kf-about-banner-img h-full w-full object-cover object-[50%_50%] will-change-transform"
               />
             </div>
 
@@ -327,7 +337,7 @@ export default function AboutPage() {
       <section
         id="pillars"
         aria-labelledby="pillars-heading"
-        className="w-full bg-[#F6F3EC] py-20 text-[#141414] lg:py-28"
+        className="w-full overflow-x-clip bg-[#F6F3EC] py-20 text-[#141414] lg:py-28"
       >
         <div className="spread">
           <div className="grid gap-6 lg:grid-cols-12 lg:items-end">
@@ -352,14 +362,14 @@ export default function AboutPage() {
             </p>
           </div>
 
-          <ol className="mt-14 grid gap-5 md:grid-cols-2 lg:grid-cols-3">
+          <ol ref={pillarsRailRef} className="no-scrollbar -mx-5 mt-10 flex snap-x snap-mandatory gap-4 overflow-x-auto px-5 pb-3 sm:mx-0 sm:mt-14 sm:grid sm:grid-cols-2 sm:gap-5 sm:overflow-visible sm:px-0 sm:pb-0 lg:grid-cols-3" style={{ overscrollBehaviorX: 'contain', WebkitOverflowScrolling: 'touch' }}>
             {snapshot.futureScopePillars.map((pillar, idx) => {
               const st = PILLAR_STYLES[idx % PILLAR_STYLES.length];
               return (
                 <li
                   key={pillar.title}
                   className={cn(
-                    'kf-pillar-card flex flex-col justify-between rounded-[18px] p-5 sm:p-7 will-change-transform',
+                    'kf-pillar-card flex w-[82vw] max-w-[320px] shrink-0 snap-center flex-col justify-between rounded-[18px] p-5 sm:w-auto sm:max-w-none sm:shrink sm:p-7 sm:will-change-transform',
                     st.card,
                   )}
                 >
@@ -377,7 +387,7 @@ export default function AboutPage() {
                 </li>
               );
             })}
-            <li className="kf-pillar-card flex flex-col justify-between rounded-[18px] bg-[#ECE6D8] p-5 sm:p-7 text-[#141414] will-change-transform">
+            <li className="kf-pillar-card flex w-[82vw] max-w-[320px] shrink-0 snap-center flex-col justify-between rounded-[18px] bg-[#ECE6D8] p-5 text-[#141414] sm:w-auto sm:max-w-none sm:shrink sm:p-7 sm:will-change-transform">
               <div>
                 <span className="font-mono-label text-[13px] font-medium text-[#5C5A55]">
                   Open roster · Vol. 2026-27
@@ -500,12 +510,12 @@ export default function AboutPage() {
             </p>
           </div>
 
-          <div className="mt-14 grid gap-5 md:grid-cols-2 lg:grid-cols-3">
+          <div ref={povRailRef} className="no-scrollbar -mx-5 mt-10 flex snap-x snap-mandatory gap-4 overflow-x-auto px-5 pb-3 md:mx-0 md:mt-14 md:grid md:grid-cols-2 md:gap-5 md:overflow-visible md:px-0 md:pb-0 lg:grid-cols-3" style={{ overscrollBehaviorX: 'contain', WebkitOverflowScrolling: 'touch' }}>
             {CORE_MANAGERS.map((mgr, idx) => (
               <figure
                 key={mgr.slug}
                 className={cn(
-                  'kf-pov-card flex h-full flex-col justify-between rounded-[18px] p-6',
+                  'kf-pov-card flex h-auto w-[84vw] max-w-[340px] shrink-0 snap-center flex-col justify-between rounded-[18px] p-6 md:h-full md:w-auto md:max-w-none md:shrink',
                   idx % 2 === 0 ? 'bg-[#F6F3EC] text-[#141414]' : 'bg-[#141414] text-[#ECE6D8]',
                 )}
               >

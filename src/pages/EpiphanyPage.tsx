@@ -5,6 +5,7 @@ import '@fontsource/gochi-hand/400.css';
 import { useSearchParams } from 'react-router-dom';
 import { useSnapshot } from '@/hooks/useSnapshot';
 import { usePageMeta } from '@/hooks/usePageMeta';
+import { useSiteContent } from '@/lib/cms-store';
 import { resolveAssetUrl } from '@/lib/utils';
 import { EpiphanyAlbumScroll } from '@/components/EpiphanyAlbumScroll';
 import {
@@ -303,6 +304,7 @@ function parseFirstPdfPage(spec: string, totalPages: number): number {
 }
 
 function LaunchReelVideo() {
+  const cms = useSiteContent();
   const ref = useRef<HTMLVideoElement>(null);
   useEffect(() => {
     const el = ref.current;
@@ -324,8 +326,8 @@ function LaunchReelVideo() {
   return (
     <video
       ref={ref}
-      src="/videos/epiphany-launch.mp4"
-      poster="/images/drive/poster-epiphany-launch.webp"
+      src={cms.pageImages.epiphanyLaunchVideo}
+      poster={cms.pageImages.epiphanyLaunchPoster}
       muted
       loop
       playsInline

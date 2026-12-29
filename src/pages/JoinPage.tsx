@@ -171,12 +171,12 @@ export default function JoinPage() {
                 <figure className="mt-7 max-w-[380px]">
                   <div className="cutout-arch aspect-[4/5] w-full bg-cream ring-1 ring-inset ring-espresso/10">
                     <img
-                      src="/images/p35_x2859.webp"
+                      src={cms.pageImages.joinVisual}
                       alt="Smiling Vidya Vikas School student seated in the classroom during an EWT weekend learning visit"
                       width={380}
                       height={475}
                       loading="lazy"
-                      className="h-full w-full object-cover object-[50%_20%]"
+                      className="h-full w-full object-cover object-[50%_20%]" decoding="async"
                     />
                   </div>
                   <figcaption className="mt-3 flex items-center justify-between gap-3 px-1 font-mono-label text-[13px] text-espresso/80">

@@ -20,7 +20,7 @@ import {
   CORRECTIONS_UPDATED_EVENT,
   getPendingCorrectionCount,
 } from '@/lib/corrections';
-import { loadMemberRoster } from '@/data/memberPortal';
+import { isStrictSupabaseAuth, loadMemberRoster } from '@/data/memberPortal';
 import { isSupabaseConfigured, uploadMediaToSupabase } from '@/lib/supabase';
 import { AdminHoursPanel } from '@/components/AdminHoursPanel';
 import {
@@ -159,7 +159,7 @@ function ImageField({
     <div className="rounded-[20px] bg-oat p-4">
       <div className="flex flex-wrap items-start gap-4">
         <div className="h-[72px] w-[96px] shrink-0 overflow-hidden rounded-[8px] bg-cream">
-          {value && <img src={value} alt={label} className="size-full object-cover" />}
+          {value && <img src={value} alt={label} className="size-full object-cover" decoding="async" />}
         </div>
         <div className="min-w-[220px] flex-1 space-y-2">
           <p className="font-mono-label text-[13px] text-ink-2">{label}</p>
@@ -434,8 +434,8 @@ export default function AdminPage() {
     setNotice(null);
     setAuthBusy(true);
     try {
-      // 1. Always support the configured single-admin ID login for local/static management
-      if (!IS_CONFIGURED || !email.includes('@')) {
+      // 1. Allow single-admin local gate ONLY when strict Supabase Auth mode is NOT enabled
+      if (!isStrictSupabaseAuth && (!IS_CONFIGURED || !email.includes('@'))) {
         const res = await verifySingleAdminLogin(email, password);
         if (!res.ok) {
           setNotice(res.error);
@@ -443,6 +443,11 @@ export default function AdminPage() {
         }
         setSignedIn(true);
         setPassword('');
+        return;
+      }
+
+      if (isStrictSupabaseAuth && !email.includes('@')) {
+        setNotice('Strict Supabase Auth is enabled. Sign in with your admin email address.');
         return;
       }
 
@@ -497,7 +502,7 @@ export default function AdminPage() {
             <div className="flex items-center justify-between gap-3">
               <span className="inline-flex items-center gap-1.5 rounded-full bg-espresso px-3.5 py-1.5 font-mono-label text-[12px] text-mustard">
                 <ShieldCheck className="h-3.5 w-3.5" aria-hidden="true" />
-                <span>Single admin access</span>
+                <span>{isStrictSupabaseAuth ? 'Supabase Auth (strict)' : 'Single admin access'}</span>
               </span>
               <Link
                 to="/member"
@@ -951,7 +956,7 @@ export default function AdminPage() {
                               <img
                                 src={event.image}
                                 alt={event.title}
-                                className="size-full object-cover"
+                                className="size-full object-cover" decoding="async"
                               />
                             )}
                           </span>
@@ -1208,7 +1213,7 @@ export default function AdminPage() {
                                 <img
                                   src={item.coverImage}
                                   alt={item.title}
-                                  className="size-full object-cover"
+                                  className="size-full object-cover" decoding="async"
                                 />
                               )}
                             </span>
@@ -1413,7 +1418,7 @@ export default function AdminPage() {
                                 <img
                                   src={prog.image}
                                   alt={prog.title}
-                                  className="size-full object-cover"
+                                  className="size-full object-cover" decoding="async"
                                 />
                               )}
                             </span>

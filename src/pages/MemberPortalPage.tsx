@@ -238,7 +238,7 @@ function MergeEventTunnel() {
                 className="h-24 w-40 shrink-0 overflow-hidden rounded-[12px] border border-white/15 sm:h-28 sm:w-52"
                 style={{ transform: `rotateX(-38deg) translateY(${i % 2 === 0 ? '4px' : '0px'})` }}
               >
-                <img src={src} alt="" aria-hidden="true" loading="lazy" className="h-full w-full object-cover object-[50%_20%]" />
+                <img src={src} alt="" aria-hidden="true" loading="lazy" className="h-full w-full object-cover object-[50%_20%]" decoding="async" />
               </div>
             ))}
           </motion.div>
@@ -254,7 +254,7 @@ function MergeEventTunnel() {
                 className="h-24 w-36 overflow-hidden rounded-[12px] border border-white/20"
                 style={{ transform: 'perspective(600px) rotateY(32deg)' }}
               >
-                <img src={src} alt="" aria-hidden="true" loading="lazy" className="h-full w-full object-cover object-[50%_20%]" />
+                <img src={src} alt="" aria-hidden="true" loading="lazy" className="h-full w-full object-cover object-[50%_20%]" decoding="async" />
               </div>
             ))}
           </motion.div>
@@ -270,7 +270,7 @@ function MergeEventTunnel() {
                 className="h-24 w-36 overflow-hidden rounded-[12px] border border-white/20"
                 style={{ transform: 'perspective(600px) rotateY(-32deg)' }}
               >
-                <img src={src} alt="" aria-hidden="true" loading="lazy" className="h-full w-full object-cover object-[50%_20%]" />
+                <img src={src} alt="" aria-hidden="true" loading="lazy" className="h-full w-full object-cover object-[50%_20%]" decoding="async" />
               </div>
             ))}
           </motion.div>
@@ -286,7 +286,7 @@ function MergeEventTunnel() {
                 className="h-24 w-40 shrink-0 overflow-hidden rounded-[12px] border border-white/15 sm:h-28 sm:w-52"
                 style={{ transform: 'rotateX(38deg)' }}
               >
-                <img src={src} alt="" aria-hidden="true" loading="lazy" className="h-full w-full object-cover object-[50%_20%]" />
+                <img src={src} alt="" aria-hidden="true" loading="lazy" className="h-full w-full object-cover object-[50%_20%]" decoding="async" />
               </div>
             ))}
           </motion.div>
@@ -454,7 +454,7 @@ function MemberLoginGate({
                     type="button"
                     aria-label={showPw ? 'Hide password' : 'Show password'}
                     onClick={() => setShowPw((v) => !v)}
-                    className="absolute right-3 top-1/2 -translate-y-1/2 rounded-full p-1.5 text-[#575a62] hover:bg-white hover:text-[#0e0e10]"
+                    className="absolute right-1.5 top-1/2 flex h-10 w-10 -translate-y-1/2 items-center justify-center rounded-full text-[#575a62] hover:bg-white hover:text-[#0e0e10]"
                   >
                     {showPw ? <EyeOff className="h-4 w-4" aria-hidden="true" /> : <Eye className="h-4 w-4" aria-hidden="true" />}
                   </button>
@@ -491,6 +491,7 @@ function MemberLoginGate({
 
 /** Merge #included-inspired scroll-linked gathering cards for MU Ord. 229-A & AICTE rules. */
 function RulesCollageSection() {
+  const cms = useSiteContent();
   const ref = useRef<HTMLElement>(null);
   const reduced = Boolean(useReducedMotion());
   const { scrollYProgress } = useScroll({
@@ -574,10 +575,10 @@ function RulesCollageSection() {
           >
             <div className="relative h-[220px] sm:h-[260px]">
               <img
-                src="/images/drive/school-aug1-group.webp"
+                src={cms.pageImages.memberBanner}
                 alt="TCET-EWT volunteers and Vidya Vikas School students grouped together during a Saturday session"
                 loading="lazy"
-                className="h-full w-full object-cover object-[50%_25%]"
+                className="h-full w-full object-cover object-[50%_25%]" decoding="async"
               />
               <div className="absolute bottom-3 left-3 right-3 flex flex-wrap items-center justify-between gap-2 rounded-full bg-white px-4 py-2 text-[12.5px] font-semibold text-[#0e0e10]">
                 <span>Verified hours · Admin-allotted records · Report annexures</span>

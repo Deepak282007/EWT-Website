@@ -41,3 +41,16 @@ Before publishing live data, verify these rules:
 - `registrations` allows public `INSERT` for event RSVPs and 5-field Join forms, while reads and updates stay restricted to `admin` and `faculty`.
 - `notes` submitted by the public insert with `approved = false` and `consent_verified = false`. Public reads require `approved = true AND consent_verified = true`.
 - Do not add attendance or fine tables or endpoints.
+
+## 6. Remove client-side seed roster (strict production auth)
+
+Once `private/supabase-seed-members.sql` has been executed in Supabase SQL Editor and your admin account exists in `auth.users` + `public.profiles` (`role = 'admin'`), set this build-time environment variable in Cloudflare Pages:
+
+```
+VITE_DISABLE_LOCAL_SEED=true
+```
+
+Re-running `npm run build` then:
+- Replaces `src/data/memberRosterSeed.ts` (`176.9 kB` client-side roster with salted hashes) with an empty stub so zero member records or password hashes ship in `dist/`.
+- Requires `/member` logins and password rotations to run strictly through `ewt_member_login` / `ewt_member_change_password` RPCs.
+- Requires `/admin` logins to authenticate strictly through Supabase Auth (`email + password` with `profiles.role IN ('admin', 'faculty')`).

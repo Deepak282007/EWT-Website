@@ -55,6 +55,10 @@ function mergeWithDefaults(partial: Partial<SiteContent> | null | undefined): Si
         Array.isArray(partial.team?.members) && partial.team.members.length > 0
           ? partial.team.members
           : DEFAULT_SITE_CONTENT.team.members,
+      domains:
+        Array.isArray(partial.team?.domains) && partial.team.domains.length > 0
+          ? partial.team.domains
+          : DEFAULT_SITE_CONTENT.team.domains,
       faculty:
         Array.isArray(partial.team?.faculty) && partial.team.faculty.length > 0
           ? partial.team.faculty
@@ -74,6 +78,18 @@ function mergeWithDefaults(partial: Partial<SiteContent> | null | undefined): Si
       faqs: Array.isArray(partial.team?.faqs)
         ? partial.team.faqs
         : DEFAULT_SITE_CONTENT.team.faqs,
+    },
+    pageImages: {
+      ...DEFAULT_SITE_CONTENT.pageImages,
+      ...(partial.pageImages ?? {}),
+      teamGallery:
+        Array.isArray(partial.pageImages?.teamGallery) && partial.pageImages.teamGallery.length > 0
+          ? partial.pageImages.teamGallery
+          : DEFAULT_SITE_CONTENT.pageImages.teamGallery,
+      programmeCards: {
+        ...DEFAULT_SITE_CONTENT.pageImages.programmeCards,
+        ...(partial.pageImages?.programmeCards ?? {}),
+      },
     },
     pages: {
       home: { ...DEFAULT_SITE_CONTENT.pages.home, ...(partial.pages?.home ?? {}) },

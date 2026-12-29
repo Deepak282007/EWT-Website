@@ -203,8 +203,15 @@ export default function UpcomingEventsPage() {
       });
     }, listEl);
 
-    return () => ctx.revert();
+    return () => {
+      ctx.revert();
+    };
   }, [visibleEvents]);
+
+  useEffect(() => {
+    const t = window.setTimeout(() => ScrollTrigger.refresh(), 120);
+    return () => window.clearTimeout(t);
+  }, [visibleEvents.length]);
 
   const totalHours = useMemo(
     () => events.reduce((s, e) => s + (Number(e.hours) || 0), 0),
@@ -356,7 +363,7 @@ export default function UpcomingEventsPage() {
                       <span className="block font-mega-num text-[22px] sm:text-[26px] tabular-nums">
                         {u.v}
                       </span>
-                      <span className="font-mono-label text-[10px] text-[#A7A194]">{u.l}</span>
+                      <span className="font-mono-label text-[11px] text-[#A7A194]">{u.l}</span>
                     </div>
                   ))}
                 </div>

@@ -266,6 +266,23 @@ const VERIFIED_SAFE_IMAGES = new Set<string>([
   '/images/team/lead-aryan-gupta.webp',
   '/images/team/lead-diya-dinesh.webp',
   '/images/team/lead-pragya-tripathi.webp',
+  '/images/team/group-chapter-faculty.webp',
+  '/images/team/group-core-faculty.webp',
+  '/images/team/group-core-managers.webp',
+  '/images/team/group-working-committee.webp',
+  '/images/team/group-domain-cultural.webp',
+  '/images/team/group-domain-sponsorship.webp',
+  '/images/team/group-domain-documentation.webp',
+  '/images/team/group-domain-events.webp',
+  '/images/team/group-domain-creative.webp',
+  '/images/team/group-domain-technical.webp',
+  '/images/team/group-managers-women.webp',
+  '/images/team/group-managers-men.webp',
+  '/images/drive/swachhata-group-wide.webp',
+  '/images/drive/diwali-group-wide.webp',
+  '/images/drive/cohort-blazers-wide.webp',
+  '/images/drive/cohort-boys.webp',
+  '/images/drive/anti-ragging-team.webp',
 ]);
 
 export function getVerifiedImagePaths(): string[] {

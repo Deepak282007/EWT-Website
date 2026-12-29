@@ -490,3 +490,369 @@ export const VOLUNTEER_FAQS = [
     a: 'Every leader and member card links straight to its official @tcet_ewt Instagram reveal post (IG ↗), and every quote or article links to its exact PDF page inside Epiphany Vol. 8.1.',
   },
 ] as const;
+
+
+export interface DomainPerson {
+  name: string;
+  role: string;
+  summary: string;
+  image: string;
+  instagramUrl?: string;
+  source: string;
+}
+
+export interface DomainEventLink {
+  title: string;
+  date: string;
+  route: string;
+}
+
+export interface DomainProfile {
+  id: string;
+  number: string;
+  shortLabel: string;
+  name: string;
+  bgCode: string;
+  tagline: string;
+  description: string;
+  tone: 'orange' | 'black' | 'cream';
+  tags: string[];
+  events: DomainEventLink[];
+  teamPhoto: string;
+  teamPhotoAlt: string;
+  teamPhotoCaption: string;
+  teamPhotoPosition: string;
+  source: string;
+  epiphanyPage: number;
+  head: DomainPerson;
+  deputyHead: DomainPerson | null;
+  additionalMembers?: DomainPerson[];
+  deskLink?: {
+    label: string;
+    detail: string;
+    url: string;
+  };
+}
+
+export const TEAM_DOMAINS: DomainProfile[] = [
+  {
+    id: 'sponsorship',
+    number: '01',
+    shortLabel: 'Sponsorship',
+    name: 'Sponsorship & PR',
+    bgCode: 'SPONSOR',
+    tagline: 'Partnerships, stalls & campus PR',
+    description:
+      'Builds external partnerships, coordinates lobby stall sponsors and community collaborations like the Seva Vivek Rakhi Stall, and manages campus-facing public relations across TCET-EWT drives.',
+    tone: 'orange',
+    tags: ['Partnerships', 'Campus PR', 'Seva Vivek Stall'],
+    events: [
+      { title: 'Rakhi Stall with Seva Vivek', date: '21 Aug 2026', route: '/stories/rakhi-stall' },
+      { title: 'Save Art Foundation Visit', date: 'Sep 2026', route: '/stories/save-art-foundation' },
+      { title: 'Membership Drive', date: '13-15 Jul 2026', route: '/join' },
+    ],
+    teamPhoto: '/images/team/group-domain-sponsorship.webp',
+    teamPhotoAlt: 'Sneha Chaudhary, Ansh Nakade, and the Sponsorship & PR domain team photographed on the TCET staircase',
+    teamPhotoCaption: 'Sponsorship & PR team · 2026-27 Photoshoot',
+    teamPhotoPosition: 'object-[50%_26%]',
+    source: 'Epiphany 8.1 p.37',
+    epiphanyPage: 37,
+    head: {
+      name: 'Sneha Chaudhary',
+      role: 'Sponsorship & PR Head',
+      summary: 'Handles outreach communications, partner coordination, and campus PR.',
+      image: '/images/team/lead-sneha-chaudhary.webp',
+      instagramUrl: 'https://www.instagram.com/p/Ddu3jSEotZ_/',
+      source: 'Instagram 25 Sep 2026 (Ddu3jSEotZ_)',
+    },
+    deputyHead: {
+      name: 'Ansh Nakade',
+      role: 'Deputy Sponsorship Head',
+      summary: 'Supports partner liaison and stall operations during campus drives.',
+      image: '/images/team/lead-ansh-nakade.webp',
+      instagramUrl: 'https://www.instagram.com/p/Ddu3e7ko_32/',
+      source: 'Instagram 25 Sep 2026 (Ddu3e7ko_32)',
+    },
+  },
+  {
+    id: 'creative',
+    number: '02',
+    shortLabel: 'Creative',
+    name: 'Creative',
+    bgCode: 'CREATIVE',
+    tagline: 'Visual direction, posters & artwork',
+    description:
+      'Shapes the visual language of every drive: event posters, campus displays, Epiphany artwork, and creative drawing mornings alongside partner schools and Save Art Foundation.',
+    tone: 'black',
+    tags: ['Visual Direction', 'Posters', 'Save Art Morning'],
+    events: [
+      { title: 'Save Art Foundation Visit', date: 'Sep 2026', route: '/stories/save-art-foundation' },
+      { title: 'Pen & Pixel', date: '7 Aug 2026', route: '/stories/pen-and-pixel' },
+      { title: 'Swachhata Pakhwada', date: 'Sep 2026', route: '/stories/swachhata-pakhwada' },
+    ],
+    teamPhoto: '/images/team/group-domain-creative.webp',
+    teamPhotoAlt: 'Simran Chauhan, Naveen Suthar, Rudra Mishra, and the Creative domain team photographed on the TCET staircase',
+    teamPhotoCaption: 'Creative team · 2026-27 Photoshoot',
+    teamPhotoPosition: 'object-[50%_26%]',
+    source: 'Epiphany 8.1 p.39',
+    epiphanyPage: 39,
+    head: {
+      name: 'Simran Chauhan',
+      role: 'Creative Head',
+      summary: 'Leads visual direction for event creatives and wrote Epiphany p.8.',
+      image: '/images/team/lead-simran-chauhan.webp',
+      instagramUrl: 'https://www.instagram.com/p/Ddu2-qAoVoM/',
+      source: 'Instagram 25 Sep 2026 (Ddu2-qAoVoM)',
+    },
+    deputyHead: {
+      name: 'Naveen Suthar',
+      role: 'Deputy Creative Head',
+      summary: 'Supports posters, campus displays, and visual assets for every drive.',
+      image: '/images/team/lead-naveen-suthar.webp',
+      instagramUrl: 'https://www.instagram.com/p/Ddu28YOocyw/',
+      source: 'Instagram 25 Sep 2026 (Ddu28YOocyw)',
+    },
+  },
+  {
+    id: 'cultural',
+    number: '03',
+    shortLabel: 'Cultural',
+    name: 'Cultural',
+    bgCode: 'CULTURAL',
+    tagline: 'Stage plays, music & performances',
+    description:
+      'Leads cultural programming, awareness street plays for TSDW Anti-Ragging Week, rehearsals, and group performances including Bhajan Sandhya at the Gateway of India.',
+    tone: 'cream',
+    tags: ['Stage & Music', 'Street Plays', 'Bhajan Sandhya'],
+    events: [
+      { title: 'Bhajan Sandhya', date: '1 Oct 2026', route: '/stories/bhajan-sandhya' },
+      { title: 'TSDW Tiranga Rally & Anti-Ragging Play', date: '14 Aug 2026', route: '/stories/awareness' },
+      { title: 'Save Art Foundation Visit', date: 'Sep 2026', route: '/stories/save-art-foundation' },
+    ],
+    teamPhoto: '/images/team/group-domain-cultural.webp',
+    teamPhotoAlt: 'Shruti Nale, Diya Dinesh, and the Cultural domain team photographed on the TCET staircase',
+    teamPhotoCaption: 'Cultural team · 2026-27 Photoshoot',
+    teamPhotoPosition: 'object-[50%_26%]',
+    source: 'Epiphany 8.1 p.41',
+    epiphanyPage: 41,
+    head: {
+      name: 'Shruti Nale',
+      role: 'Cultural Head',
+      summary: 'Leads cultural programming, awareness plays, and wrote Epiphany p.19.',
+      image: '/images/team/lead-shruti-nale.webp',
+      instagramUrl: 'https://www.instagram.com/p/Ddu3UT5owa2/',
+      source: 'Instagram 25 Sep 2026 (Ddu3UT5owa2)',
+    },
+    deputyHead: {
+      name: 'Diya Dinesh',
+      role: 'Deputy Cultural Head',
+      summary: 'Supports rehearsals, street plays, and Bhajan Sandhya participation.',
+      image: '/images/team/lead-diya-dinesh.webp',
+      instagramUrl: 'https://www.instagram.com/p/Ddu3NL_oBzm/',
+      source: 'Instagram 25 Sep 2026 (Ddu3NL_oBzm)',
+    },
+  },
+  {
+    id: 'documentation',
+    number: '04',
+    shortLabel: 'Records',
+    name: 'Documentation',
+    bgCode: 'RECORDS',
+    tagline: 'Event logs, reports & archives',
+    description:
+      'Compiles field records, attendance logs, official reports, and bilingual Hindi and English writing so every dated drive and contributor credit is accurately preserved.',
+    tone: 'orange',
+    tags: ['Field Logs', 'Reports', 'Hindi & English'],
+    events: [
+      { title: 'Pen & Pixel', date: '7 Aug 2026', route: '/stories/pen-and-pixel' },
+      { title: 'Weekend School Visits', date: 'Weekends', route: '/stories/school-visits' },
+      { title: 'Swachhata Pakhwada', date: 'Sep 2026', route: '/stories/swachhata-pakhwada' },
+    ],
+    teamPhoto: '/images/team/group-domain-documentation.webp',
+    teamPhotoAlt: 'Kirti Yadav, Pragya Tripathi, Bhumi Sodagara, and the Documentation domain team photographed on the TCET staircase',
+    teamPhotoCaption: 'Documentation team · 2026-27 Photoshoot',
+    teamPhotoPosition: 'object-[50%_26%]',
+    source: 'Epiphany 8.1 p.36',
+    epiphanyPage: 36,
+    head: {
+      name: 'Kirti Yadav',
+      role: 'Documentation Head',
+      summary: 'Compiles event records, reports, and Hindi writing in Epiphany p.23.',
+      image: '/images/team/lead-kirti-yadav.webp',
+      instagramUrl: 'https://www.instagram.com/p/Ddu2hgtIDPJ/',
+      source: 'Instagram 25 Sep 2026 (Ddu2hgtIDPJ)',
+    },
+    deputyHead: {
+      name: 'Pragya Tripathi',
+      role: 'Deputy Documentation Head',
+      summary: 'Supports written field records and authored Epiphany p.16.',
+      image: '/images/team/lead-pragya-tripathi.webp',
+      instagramUrl: 'https://www.instagram.com/p/Ddu2egsIpLt/',
+      source: 'Instagram 25 Sep 2026 (Ddu2egsIpLt)',
+    },
+  },
+  {
+    id: 'technical',
+    number: '05',
+    shortLabel: 'Technical',
+    name: 'Technical',
+    bgCode: 'SYSTEMS',
+    tagline: 'Web tooling, brackets & AV labs',
+    description:
+      'Oversees technical setups, online competition brackets like Trishool 3.0, digital submission pipelines, AV systems, and the TCET-EWT chapter website.',
+    tone: 'black',
+    tags: ['Web Tooling', 'Trishool 3.0', 'AV & Labs'],
+    events: [
+      { title: 'Trishool 3.0', date: '17-18 Jul 2026', route: '/stories/trishool-3' },
+      { title: 'Pen & Pixel', date: '7 Aug 2026', route: '/stories/pen-and-pixel' },
+      { title: 'EWT Orientation 2026-27', date: '24 Jul 2026', route: '/stories/orientation' },
+    ],
+    teamPhoto: '/images/team/group-domain-technical.webp',
+    teamPhotoAlt: 'Daksh Jain, Shubham Tivarekar, and the Technical domain team photographed on the TCET staircase',
+    teamPhotoCaption: 'Technical team · 2026-27 Photoshoot',
+    teamPhotoPosition: 'object-[50%_26%]',
+    source: 'Epiphany 8.1 p.30',
+    epiphanyPage: 30,
+    head: {
+      name: 'Daksh Jain',
+      role: 'Technical Head',
+      summary: 'Oversees technical setups, online brackets like Trishool 3.0, and chapter web tooling.',
+      image: '/images/team/mgr-daksh-jain.webp',
+      instagramUrl: 'https://www.instagram.com/p/Ddu3yxHofYt/',
+      source: 'Instagram 25 Sep 2026 (Ddu3yxHofYt)',
+    },
+    deputyHead: {
+      name: 'Shubham Tivarekar',
+      role: 'Deputy Technical Head',
+      summary: 'Assists digital poster labs, online brackets, and chapter AV setups.',
+      image: '/images/team/lead-shubham-tivarekar.webp',
+      instagramUrl: 'https://www.instagram.com/p/Ddu3uOTI6Me/',
+      source: 'Instagram 25 Sep 2026 (Ddu3uOTI6Me)',
+    },
+  },
+  {
+    id: 'events',
+    number: '06',
+    shortLabel: 'Events',
+    name: 'Events',
+    bgCode: 'EVENTS',
+    tagline: 'Floor planning, scheduling & logistics',
+    description:
+      'Runs scheduling, on-ground staging, school visit rosters, and lobby operations from Karnival and Orientation to Saturday outreach across partner schools.',
+    tone: 'cream',
+    tags: ['Staging', 'Karnival', 'School Logistics'],
+    events: [
+      { title: 'Karnival', date: '3 Jul 2026', route: '/stories/karnival' },
+      { title: 'EWT Orientation 2026-27', date: '24 Jul 2026', route: '/stories/orientation' },
+      { title: 'Weekend School Visits', date: 'Weekends', route: '/stories/school-visits' },
+      { title: 'Rakhi Stall', date: '21 Aug 2026', route: '/stories/rakhi-stall' },
+    ],
+    teamPhoto: '/images/team/group-domain-events.webp',
+    teamPhotoAlt: 'Vaishnavi Pathak, Aryan Gupta, and the Events domain team photographed on the TCET staircase',
+    teamPhotoCaption: 'Events team · 2026-27 Photoshoot',
+    teamPhotoPosition: 'object-[50%_26%]',
+    source: 'Epiphany 8.1 p.31',
+    epiphanyPage: 31,
+    head: {
+      name: 'Vaishnavi Pathak',
+      role: 'Event Head',
+      summary: 'Runs scheduling and floor planning from Karnival and Orientation to campus stalls.',
+      image: '/images/team/mgr-vaishnavi-pathak.webp',
+      instagramUrl: 'https://www.instagram.com/p/Ddu4AF8oPgL/',
+      source: 'Instagram 25 Sep 2026 (Ddu4AF8oPgL)',
+    },
+    deputyHead: {
+      name: 'Aryan Gupta',
+      role: 'Deputy Event Head',
+      summary: 'Coordinates school visit schedules, attendance rosters, and event setup.',
+      image: '/images/team/lead-aryan-gupta.webp',
+      instagramUrl: 'https://www.instagram.com/p/Ddu37vKojL_/',
+      source: 'Instagram 25 Sep 2026 (Ddu37vKojL_)',
+    },
+  },
+  {
+    id: 'editorial',
+    number: '07',
+    shortLabel: 'Editorial',
+    name: 'Editorial',
+    bgCode: 'EDITORIAL',
+    tagline: 'Epiphany Vol. 8.1 & student writing',
+    description:
+      'Edits, curates, and publishes the 50-page Epiphany Vol. 8.1 yearbook gathering student essays, faculty notes, digital posters, and verified drive spreads.',
+    tone: 'orange',
+    tags: ['Epiphany 8.1', '50 Pages', 'Student Essays'],
+    events: [
+      { title: 'Epiphany Vol. 8.1 Reader', date: '50 pages', route: '/epiphany' },
+      { title: 'Pen & Pixel', date: '7 Aug 2026', route: '/stories/pen-and-pixel' },
+      { title: 'All Story Chapters', date: 'Volume index', route: '/stories' },
+    ],
+    teamPhoto: '/images/team/group-domain-documentation.webp',
+    teamPhotoAlt: 'Magazine Head Bhumi Sodagara with the Editorial and Documentation team on the TCET staircase',
+    teamPhotoCaption: 'Editorial & Epiphany team · 2026-27 Photoshoot',
+    teamPhotoPosition: 'object-[50%_26%]',
+    source: 'Epiphany 8.1 p.36 & p.46',
+    epiphanyPage: 46,
+    head: {
+      name: 'Bhumi Sodagara',
+      role: 'Magazine Head',
+      summary: 'Edited and assembled the 50-page Epiphany Vol. 8.1 edition.',
+      image: '/images/team/mgr-bhumi-sodagara.webp',
+      instagramUrl: 'https://www.instagram.com/p/Ddu2apYIquG/',
+      source: 'Instagram 25 Sep 2026 (Ddu2apYIquG); Epiphany 8.1 p.46',
+    },
+    deputyHead: null,
+    additionalMembers: [
+      {
+        name: 'Rishita Upadhyay',
+        role: 'Editorial & Contributor · p.22',
+        summary: 'Editorial board member and author of "What if Talent Had No Address?"',
+        image: '/images/portraits/p46_x2913.webp',
+        source: 'Epiphany 8.1 p.22, p.46',
+      },
+      {
+        name: 'Sakshi Vishwakarma',
+        role: 'Editorial & Contributor · p.15',
+        summary: 'Editorial board member and author of "Odyssey of Digital Learning."',
+        image: '/images/portraits/p46_x2911.webp',
+        source: 'Epiphany 8.1 p.15, p.46',
+      },
+    ],
+  },
+  {
+    id: 'social',
+    number: '08',
+    shortLabel: 'Social',
+    name: 'Social Media',
+    bgCode: 'SOCIAL',
+    tagline: 'Public records, recaps & @tcet_ewt',
+    description:
+      'Captures and publishes drive recaps, core team reveals, reels, and campus callouts on @tcet_ewt, keeping a live public archive of every semester.',
+    tone: 'black',
+    tags: ['@tcet_ewt', 'Drive Recaps', 'Core Reveals'],
+    events: [
+      { title: 'Membership Drive', date: '13-15 Jul 2026', route: '/join' },
+      { title: 'Karnival', date: '3 Jul 2026', route: '/stories/karnival' },
+      { title: 'Drive Calendar', date: '2026-27', route: '/calendar' },
+    ],
+    teamPhoto: '/images/team/group-domain-creative.webp',
+    teamPhotoAlt: 'Social Media Head Rudra Mishra with the Creative & Social Media team on the TCET staircase',
+    teamPhotoCaption: 'Social Media & Creative desk · 2026-27 Photoshoot',
+    teamPhotoPosition: 'object-[50%_26%]',
+    source: 'Epiphany 8.1 p.33',
+    epiphanyPage: 33,
+    head: {
+      name: 'Rudra Mishra',
+      role: 'Social Media Head',
+      summary: 'Publishes drive recaps, the core reveal archive, and campus callouts on @tcet_ewt.',
+      image: '/images/team/mgr-rudra-mishra.webp',
+      instagramUrl: 'https://www.instagram.com/p/Ddu3CPdIhyQ/',
+      source: 'Instagram 25 Sep 2026 (Ddu3CPdIhyQ)',
+    },
+    deputyHead: null,
+    deskLink: {
+      label: '@tcet_ewt on Instagram',
+      detail: 'Follow live drive recaps, reels, and the 25 Sep core reveal archive published by the social desk.',
+      url: 'https://www.instagram.com/tcet_ewt/',
+    },
+  },
+];

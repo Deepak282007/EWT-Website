@@ -1,14 +1,17 @@
-import { useEffect, useRef, useState, type MouseEvent } from 'react';
+import { useCallback, useEffect, useRef, useState, type MouseEvent } from 'react';
 import { Link } from 'react-router-dom';
 import { ArrowUpRight, Plus } from 'lucide-react';
 import gsap from 'gsap';
 import { ScrollTrigger } from 'gsap/ScrollTrigger';
 import { useSiteContent } from '@/lib/cms-store';
 import {
+  WORKING_COMMITTEE_CONTRIBUTORS,
   type CoreManagerProfile,
+  type WorkingContributor,
 } from '@/data/teamMedia';
 import { usePageMeta } from '@/hooks/usePageMeta';
 import { useMobileRibbon3D } from '@/hooks/useMobileRibbon';
+import { DomainDeck } from '@/components/DomainDeck';
 import { useSnapshot } from '@/hooks/useSnapshot';
 import { SourceChip } from '@/components/SourceChip';
 import { cn } from '@/lib/utils';
@@ -38,6 +41,7 @@ const MANAGER_CARD_TONES: Record<
     igClass: 'border-[#141414]/25 bg-white/60 text-[#141414] hover:bg-[#141414] hover:text-[#ECE6D8]',
   },
 };
+
 
 const MEMBER_SLOT_BG: Record<string, string> = {
   charcoal: 'bg-[#242422]',
@@ -118,8 +122,9 @@ export default function TeamPage() {
   const weekTrackRef = useRef<HTMLDivElement>(null);
   const memberScrollRef = useRef<HTMLDivElement>(null);
   const [expandedSlug, setExpandedSlug] = useState<string | null>(null);
+  const [contribFilter, setContribFilter] = useState<'All' | WorkingContributor['kind']>('All');
 
-  // Mobile 3D perspective carousel + clipped drifting role words across all 10 core members
+  // Mobile 3D perspective carousel + clipped drifting role words + single touch-yielding auto-scroll loop
   useMobileRibbon3D(memberScrollRef, {
     itemSelector: '.kf-member-card',
     parallaxSelector: '.kf-member-outline',
@@ -130,7 +135,16 @@ export default function TeamPage() {
     tiltZ: 3.4,
     centerScale: 0.055,
     maxWidth: 1024,
+    autoScrollSpeed: 32,
+    pauseAtEdgeMs: 1600,
+    resumeIdleMs: 3600,
   });
+
+  const handleDomainDossierChange = useCallback(() => {
+    window.setTimeout(() => {
+      ScrollTrigger.refresh();
+    }, 380);
+  }, []);
 
   usePageMeta(
     'Core team 2026-27',
@@ -180,12 +194,7 @@ export default function TeamPage() {
       items: featureCredits,
     },
   ];
-  const workingCommitteeGallery = [
-    { src: '/images/p30_x2814.webp', label: 'Stage & crew', alt: 'TCET-EWT volunteers smiling behind EWT stage letters during Karnival' },
-    { src: '/images/p38_swachhata_1.webp', label: 'School volunteers', alt: 'Working committee volunteers with Matrubhumi School students during Swachhata Pakhwada' },
-    { src: '/images/p39_x2888.webp', label: 'Save Art morning', alt: 'Volunteers and students holding Ganesha drawings at Save Art Foundation' },
-    { src: '/images/p41_x2896.webp', label: 'Bhajan Sandhya', alt: 'Eight TCET-EWT student singers at Gateway of India for Bhajan Sandhya' },
-  ];
+  const workingCommitteeGallery = cms.pageImages.teamGallery;
 
   useEffect(() => {
     const prefersReduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -526,6 +535,28 @@ export default function TeamPage() {
     return () => ctx.revert();
   }, []);
 
+  const contributorFilters: Array<'All' | WorkingContributor['kind']> = [
+    'All',
+    'Editorial',
+    'Article',
+    'Poster',
+    'Faculty Article',
+  ];
+  const allContributors =
+    teamData.contributors.length > 0 ? teamData.contributors : WORKING_COMMITTEE_CONTRIBUTORS;
+  const filteredContributors =
+    contribFilter === 'All'
+      ? allContributors
+      : allContributors.filter((c) => c.kind === contribFilter);
+  const teamJumpLinks = [
+    { href: '#leaders', label: 'Leaders' },
+    { href: '#core-members', label: 'Core' },
+    { href: '#domains', label: 'Domains' },
+    { href: '#faculty', label: 'Faculty' },
+    { href: '#working-committee', label: 'Committee' },
+    { href: '#contributors', label: 'Contributors' },
+  ];
+
   return (
     <div ref={rootRef} className="kf-surface overflow-x-clip bg-[#141414] text-[#ECE6D8]">
       {/* 1. KILNFIELD OPENING + FLOATING PILL CLEARANCE + PANORAMIC FULL-TEAM HUDDLE */}
@@ -535,13 +566,13 @@ export default function TeamPage() {
       >
         <div className="spread">
           <div className="grid gap-6 lg:grid-cols-12 lg:items-start">
-            <div className="kf-open-rise lg:col-span-3 lg:pt-2">
+            <div className="kf-open-rise min-w-0 lg:col-span-3 lg:pt-2">
               <p className="text-[13px] leading-snug text-[#A7A194]">
                 {teamData.heroEyebrow}
               </p>
             </div>
 
-            <div className="lg:col-span-9">
+            <div className="min-w-0 lg:col-span-9">
               <h1 className="kf-open-rise max-w-[23ch] font-kf-sentence text-[clamp(1.85rem,4.8vw,3.35rem)] leading-[1.03] text-[#ECE6D8]">
                 {teamData.heroLead} {teamData.heroHighlight} {teamData.heroTrailing}
               </h1>
@@ -563,6 +594,21 @@ export default function TeamPage() {
                   Read our four promises
                 </a>
               </div>
+
+              <nav
+                aria-label="Jump to team section"
+                className="kf-open-rise no-scrollbar mt-6 flex items-center gap-2 overflow-x-auto pb-1"
+              >
+                {teamJumpLinks.map((item) => (
+                  <a
+                    key={item.href}
+                    href={item.href}
+                    className="inline-flex min-h-[36px] shrink-0 items-center rounded-full border border-[#ECE6D8]/20 bg-[#1B1B19] px-3.5 font-mono-label text-[12px] text-[#ECE6D8]/85 transition-colors hover:border-[#FF4D1F] hover:bg-[#FF4D1F] hover:text-[#141414]"
+                  >
+                    {item.label}
+                  </a>
+                ))}
+              </nav>
             </div>
           </div>
 
@@ -575,7 +621,7 @@ export default function TeamPage() {
                 height={520}
                 decoding="async"
                 fetchPriority="high"
-                className="kf-huddle-img h-full w-full object-cover object-[50%_28%] will-change-transform"
+                className="kf-huddle-img h-full w-full object-cover object-[50%_52%] will-change-transform"
               />
             </div>
             <figcaption className="mt-4 flex flex-wrap items-center justify-between gap-2 font-mono-label text-[13px] text-[#A7A194]">
@@ -635,7 +681,7 @@ export default function TeamPage() {
                       rel="noreferrer"
                       aria-label={`Open ${person.name}'s core reveal post on Instagram`}
                       className={cn(
-                        'inline-flex min-h-[30px] items-center gap-1 rounded-full border px-2.5 font-mono-label text-[12px] font-medium transition-colors',
+                        'inline-flex min-h-[34px] items-center gap-1 rounded-full border px-3 font-mono-label text-[12px] font-medium transition-colors',
                         style.igClass,
                       )}
                     >
@@ -680,6 +726,12 @@ export default function TeamPage() {
                           decoding="async"
                           className="h-full w-full object-cover object-top transition-transform duration-300 group-hover:scale-[1.03]"
                         />
+                        <span
+                          aria-hidden="true"
+                          className="pointer-events-none absolute bottom-3 right-3 inline-flex items-center gap-1 rounded-full bg-[#141414]/92 px-3 py-1 font-mono-label text-[11.5px] font-medium text-[#ECE6D8] ring-1 ring-[#ECE6D8]/22 transition-colors group-hover:bg-[#FF4D1F] group-hover:text-[#141414] group-hover:ring-[#FF4D1F]"
+                        >
+                          Read POV
+                        </span>
                         <span className="sr-only">Read {person.name}&apos;s quote from Epiphany</span>
                       </>
                     )}
@@ -704,7 +756,7 @@ export default function TeamPage() {
         </div>
       </section>
 
-      {/* 3. TEN CORE MEMBERS — 3D PERSPECTIVE PINNED RAIL WITH ROLE-MATCHED HOLLOW OUTLINE WORDS */}
+      {/* 2B. CORE MEMBERS — 3D PERSPECTIVE PINNED RAIL + MOBILE AUTO-SCROLL */}
       <section
         id="core-members"
         ref={weekWrapRef}
@@ -805,7 +857,7 @@ export default function TeamPage() {
                       target="_blank"
                       rel="noreferrer"
                       aria-label={`Open ${member.name}'s core reveal post on Instagram`}
-                      className="inline-flex min-h-[28px] items-center gap-0.5 rounded-full border border-[#ECE6D8]/25 bg-[#ECE6D8]/10 px-2 font-mono-label text-[12px] text-[#ECE6D8] transition-colors hover:border-[#FF4D1F] hover:bg-[#FF4D1F] hover:text-[#141414]"
+                      className="inline-flex min-h-[34px] items-center gap-0.5 rounded-full border border-[#ECE6D8]/25 bg-[#ECE6D8]/10 px-2.5 font-mono-label text-[12px] text-[#ECE6D8] transition-colors hover:border-[#FF4D1F] hover:bg-[#FF4D1F] hover:text-[#141414]"
                     >
                       <span>IG</span>
                       <ArrowUpRight aria-hidden="true" className="h-3 w-3" strokeWidth={2} />
@@ -825,7 +877,10 @@ export default function TeamPage() {
             })}
           </div>
         </div>
+
       </section>
+      {/* 3. DOMAIN-SCROLLABLE 3D DECK — CLICK FRONT CARD TO REVEAL HEAD, DEPUTY, TEAM PHOTO & DESCRIPTION */}
+      <DomainDeck onDossierChange={handleDomainDossierChange} />
 
       {/* 4. TEACHERS & FACULTY — STAGGERED LEFT/RIGHT SPLIT NAMES + CENTER PORTRAIT UNCLIP */}
       <section
@@ -994,8 +1049,8 @@ export default function TeamPage() {
               >
                 <div className="aspect-[16/9] overflow-hidden bg-[#242422] sm:col-span-5 sm:aspect-auto">
                   <img
-                    src="/images/p34_x2850.webp"
-                    alt="Working committee volunteers and faculty at TCET-EWT orientation"
+                    src={cms.pageImages.teamWorkingCommitteeCohort}
+                    alt="Working committee volunteers of TCET-EWT photographed together on the TCET staircase"
                     loading="lazy"
                     decoding="async"
                     className="h-full w-full object-cover object-[50%_24%] transition-transform duration-500 group-hover:scale-[1.04]"
@@ -1161,6 +1216,85 @@ export default function TeamPage() {
               </article>
             );
           })}
+        </div>
+
+        {/* Full filterable Epiphany Vol. 8.1 contributor index (WORKING_COMMITTEE_CONTRIBUTORS) */}
+        <div className="spread py-16 lg:py-20">
+          <div className="flex flex-col justify-between gap-6 border-b border-[#ECE6D8]/20 pb-8 lg:flex-row lg:items-end">
+            <div className="min-w-0">
+              <p className="font-mono-label text-[12.5px] font-medium text-[#FF4D1F]">
+                Epiphany Vol. 8.1 · Full index
+              </p>
+              <h3 className="mt-2 font-kf text-[clamp(1.75rem,3.4vw,2.75rem)] leading-[0.94] text-[#ECE6D8]">
+                Contributor directory
+              </h3>
+            </div>
+
+            <div
+              role="tablist"
+              aria-label="Filter contributors by kind"
+              className="no-scrollbar flex items-center gap-2 overflow-x-auto pb-1 sm:flex-wrap sm:overflow-visible sm:pb-0"
+            >
+              {contributorFilters.map((filter) => {
+                const active = contribFilter === filter;
+                const count =
+                  filter === 'All'
+                    ? allContributors.length
+                    : allContributors.filter((c) => c.kind === filter).length;
+                return (
+                  <button
+                    key={filter}
+                    type="button"
+                    role="tab"
+                    aria-selected={active}
+                    onClick={() => setContribFilter(filter)}
+                    className={cn(
+                      'inline-flex min-h-[38px] shrink-0 items-center gap-1.5 rounded-full border px-3.5 font-mono-label text-[12px] font-medium transition-colors',
+                      active
+                        ? 'border-[#FF4D1F] bg-[#FF4D1F] text-[#141414]'
+                        : 'border-[#ECE6D8]/22 bg-[#1B1B19] text-[#ECE6D8]/85 hover:border-[#ECE6D8]/55',
+                    )}
+                  >
+                    <span>{filter}</span>
+                    <span className={cn('text-[11px]', active ? 'text-[#141414]/75' : 'text-[#A7A194]')}>
+                      {String(count).padStart(2, '0')}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          <ul className="divide-y divide-[#ECE6D8]/15 border-b border-[#ECE6D8]/15">
+            {filteredContributors.map((item) => (
+              <li
+                key={`${item.name}-${item.page}`}
+                className="grid gap-2 py-4 transition-colors hover:bg-[#ECE6D8]/[0.03] sm:grid-cols-12 sm:items-center sm:gap-4 sm:px-2"
+              >
+                <div className="sm:col-span-3">
+                  <p className="text-[15px] font-semibold text-[#ECE6D8]">{item.name}</p>
+                  <p className="font-mono-label text-[12px] text-[#A7A194]">{item.division}</p>
+                </div>
+
+                <p className="text-[14.5px] leading-snug text-[#ECE6D8]/85 sm:col-span-5">
+                  {item.work}
+                </p>
+
+                <div className="flex items-center justify-between gap-3 sm:col-span-4 sm:justify-end">
+                  <span className="inline-flex items-center rounded-full border border-[#ECE6D8]/22 px-2.5 py-0.5 font-mono-label text-[11.5px] text-[#ECE6D8]/80">
+                    {item.kind}
+                  </span>
+                  <Link
+                    to={`/epiphany?page=${item.page}`}
+                    className="inline-flex min-h-[34px] items-center gap-1 rounded-full border border-[#FF4D1F]/50 px-3 font-mono-label text-[12px] font-medium text-[#FF4D1F] transition-colors hover:bg-[#FF4D1F] hover:text-[#141414]"
+                  >
+                    <span>p.{item.page}</span>
+                    <ArrowUpRight className="h-3.5 w-3.5" aria-hidden="true" />
+                  </Link>
+                </div>
+              </li>
+            ))}
+          </ul>
         </div>
       </section>
 

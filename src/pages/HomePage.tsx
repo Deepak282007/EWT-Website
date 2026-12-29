@@ -6,7 +6,7 @@ import { ScrollTrigger } from 'gsap/ScrollTrigger';
 import { useSnapshot } from '@/hooks/useSnapshot';
 import { useSiteContent } from '@/lib/cms-store';
 import { usePageMeta } from '@/hooks/usePageMeta';
-import { useMobileRibbon3D } from '@/hooks/useMobileRibbon';
+import { useMobileAutoScroll, useMobileRibbon3D } from '@/hooks/useMobileRibbon';
 import { SourceChip } from '@/components/SourceChip';
 import { ScrollMorphHero, type ScrollMorphItem } from '@/components/ui/scroll-morph-hero';
 import { cn } from '@/lib/utils';
@@ -256,6 +256,7 @@ export default function HomePage() {
   const cms = useSiteContent();
   const rootRef = useRef<HTMLDivElement>(null);
   const teamRailRef = useRef<HTMLUListElement>(null);
+  const voicesRailRef = useRef<HTMLDivElement>(null);
 
   const liveLedgerRows = LEDGER_ROWS.map((row) => {
     if (row.label === 'Even-semester calendar rows') {
@@ -283,6 +284,8 @@ export default function HomePage() {
     centerScale: 0.04,
     maxWidth: 1024,
   });
+
+  useMobileAutoScroll(voicesRailRef, { maxWidth: 640, speedPxPerSec: 24, pauseAtEdgeMs: 1800, resumeIdleMs: 3600 });
 
   usePageMeta(
     'The Open Book',
@@ -607,7 +610,7 @@ export default function HomePage() {
             <figure className="door-left lg:order-1 lg:col-span-4 will-change-transform">
               <div className="cutout-arch aspect-[4/5] w-full">
                 <img
-                  src="/images/p35_x2858.webp"
+                  src={cms.pageImages.homeFocusSchool}
                   alt="Two Matrubhumi School students holding up open alphabet practice notebooks"
                   loading="lazy"
                   decoding="async"
@@ -622,7 +625,7 @@ export default function HomePage() {
             <figure className="door-right lg:order-3 lg:col-span-4 will-change-transform">
               <div className="cutout-arch aspect-[4/5] w-full">
                 <img
-                  src="/images/p37_x2873.webp"
+                  src={cms.pageImages.homeFocusArt}
                   alt="TCET volunteers and students browsing handmade rakhis at the lobby stall with Seva Vivek"
                   loading="lazy"
                   decoding="async"
@@ -656,7 +659,17 @@ export default function HomePage() {
           </div>
 
           <div className="mt-10 grid grid-cols-2 gap-x-4 gap-y-8 sm:mt-14 sm:gap-8 lg:grid-cols-4">
-            {FOCUS_CARDS.map((card) => (
+            {FOCUS_CARDS.map((card) => {
+              const focusImg: string =
+                card.to === '/stories/school-visits'
+                  ? cms.pageImages.homeFocusSchool
+                  : card.to === '/stories/pen-and-pixel'
+                    ? cms.pageImages.homeFocusPrint
+                    : card.to === '/stories/rakhi-stall'
+                      ? cms.pageImages.homeFocusArt
+                      : cms.pageImages.homeFocusCity;
+              return { ...card, img: focusImg };
+            }).map((card) => (
               <Link
                 key={card.title}
                 to={card.to}
@@ -901,13 +914,13 @@ export default function HomePage() {
           >
             In their own words.
           </h2>
-          <div className="mt-8 grid gap-5 sm:mt-12 sm:gap-6 lg:grid-cols-2">
+          <div ref={voicesRailRef} className="no-scrollbar -mx-5 mt-8 flex snap-x snap-mandatory gap-4 overflow-x-auto px-5 pb-2 sm:mx-0 sm:mt-12 sm:grid sm:gap-6 sm:overflow-visible sm:px-0 sm:pb-0 lg:grid-cols-2" style={{ overscrollBehaviorX: 'contain', WebkitOverflowScrolling: 'touch' }}>
             {[
               { quote: soumiliQuote, marker: '[p.28]', page: 28, bg: 'bg-oat' },
               { quote: harshQuote, marker: '[p.42]', page: 42, bg: 'bg-oat' },
             ].map(({ quote, marker, page, bg }) => (
               quote && (
-                <figure key={quote.id} className={cn(bg, 'flex flex-col justify-between rounded-[24px] p-6 sm:rounded-[28px] sm:p-10')}>
+                <figure key={quote.id} className={cn(bg, 'flex w-[86vw] max-w-[360px] shrink-0 snap-center flex-col justify-between rounded-[24px] p-6 sm:w-auto sm:max-w-none sm:shrink sm:rounded-[28px] sm:p-10')}>
                   <blockquote className="font-display text-[clamp(1.2rem,2.1vw,1.65rem)] leading-[1.35] text-espresso">
                     &ldquo;{quote.text}&rdquo;
                   </blockquote>

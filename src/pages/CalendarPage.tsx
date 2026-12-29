@@ -342,6 +342,7 @@ export default function CalendarPage() {
                         downloadIcsFile({
                           title: `${row.title} (Tentative)`,
                           isoDate: row.isoDate ?? null,
+                          endIsoDate: row.endIsoDate ?? null,
                           location: 'TCET / Partner School (TBA)',
                           description: `${row.dayTime ?? ''} · Faculty: ${row.faculty ?? 'Dr. Nidhi Tiwari, Mr. Mahesh Biradar'}. Source: ${row.source}`,
                         })
